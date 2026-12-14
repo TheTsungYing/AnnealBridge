@@ -6,6 +6,7 @@
 [![PyPI](https://img.shields.io/pypi/v/annealbridge.svg)](https://pypi.org/project/annealbridge/)
 [![Python 3.11+](https://img.shields.io/badge/python-3.11%2B-blue.svg)](https://www.python.org/downloads/)
 [![License: MIT](https://img.shields.io/badge/license-MIT-green.svg)](https://github.com/TheTsungYing/AnnealBridge/blob/main/LICENSE)
+[![TheTsungYing/AnnealBridge MCP server](https://glama.ai/mcp/servers/TheTsungYing/AnnealBridge/badges/score.svg)](https://glama.ai/mcp/servers/TheTsungYing/AnnealBridge)
 
 English | [繁體中文](https://github.com/TheTsungYing/AnnealBridge/blob/main/README.zh-TW.md)
 
