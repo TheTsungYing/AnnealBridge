@@ -283,14 +283,23 @@ def _render_errors(items: Sequence["SolveError"], lines: list[str], title: str) 
     command that reports them: ``solve`` (:func:`_render_human`),
     ``validate`` (:func:`_render_validation`), ``recommend``
     (:func:`_render_recommendation`) and ``expand`` (on stderr).
+
+    A recommended action several items of the block share word for word is
+    printed once, under the first item that carries it: the action belongs
+    to the code, so three ``MISSING_FIELD`` errors would otherwise repeat
+    one long paragraph three times. Every item keeps its own line, in the
+    order given.
     """
     lines.append("")
     lines.append(f"{title} ({len(items)}):")
+    shown: set[str] = set()
     for item in items:
         location = f" {item.path}" if item.path else ""
         lines.append(f"  [{item.code}]{location}: {item.message}")
-        if item.recommended_action:
-            lines.append(f"    recommended action: {item.recommended_action}")
+        action = item.recommended_action
+        if action and action not in shown:
+            shown.add(action)
+            lines.append(f"    recommended action: {action}")
 
 
 def _render_human(problem: "OptimizationProblem", result: "SolveResult") -> str:

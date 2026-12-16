@@ -161,7 +161,10 @@ line summarising it — and whether infeasibility was *proven*;
 `configuration_error` and `solver_error` print their structured errors as
 `[CODE] path: message`, each with its recommended action. Warnings, when there
 are any, are appended in the same form — the same warnings `validate` would
-give for that backend, plus any raised during the run. With `"seed": 7` in
+give for that backend, plus any raised during the run. In every such block,
+here and in `validate`, `recommend` and `expand`, a recommended action that
+several entries share word for word is printed once, under the first of them;
+`--json` keeps it on every entry. With `"seed": 7` in
 the solver block of the knapsack example:
 
 ```console

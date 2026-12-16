@@ -390,12 +390,34 @@ class TestValidate:
             "Input should be '==', '<=' or '>='"
         ) in output
         assert "[UNKNOWN_FIELD] foo: unknown field, not in the problem schema" in output
-        # One action per error, on stderr (``_output`` may repeat stderr).
+        # One action per error, on stderr (``_output`` may repeat stderr):
+        # the three codes differ, so no action is shared.
         assert result.stderr.count("recommended action:") == 3
         assert result.stdout == ""
         # pydantic's own rendering never reaches the user.
         assert "input_value" not in output
         assert "pydantic.dev" not in output
+
+    @pytest.mark.parametrize("command", ["validate", "solve", "recommend"])
+    def test_a_shared_recommended_action_is_printed_once(self, tmp_path, command):
+        """The reproduction from the 2026-12-15 user test report: three
+        ``MISSING_FIELD`` errors carry the same action, shown under the
+        first of them only."""
+        path = tmp_path / "missing_fields.json"
+        path.write_text('{"version":"1.0","variables":[{"name":"a","type":"binary"}]}')
+
+        result = runner.invoke(app, [command, str(path)])
+
+        assert result.exit_code == 2
+        lines = result.stderr.splitlines()
+        start = lines.index("Schema errors (3):")
+        block = lines[start + 1 :]
+        assert block[0] == "  [MISSING_FIELD] name: Field required"
+        assert block[1].startswith("    recommended action: A field the problem schema")
+        assert block[2:] == [
+            "  [MISSING_FIELD] objective: Field required",
+            "  [MISSING_FIELD] constraints: Field required",
+        ]
 
     def test_schema_error_never_echoes_the_submitted_value(self, tmp_path):
         problem = json.loads(
@@ -1138,6 +1160,54 @@ class TestRenderHumanErrorsAndWarnings:
         assert "Solver error (1):" in text
         assert "[SOLVER_ERROR]: sampler exploded" in text
         assert "recommended action: retry with fewer reads" in text
+
+    def test_repeated_recommended_action_is_printed_under_its_first_item_only(
+        self,
+    ):
+        # A, B, A again, then one with no action: every item keeps its line
+        # and its order; A's action is not repeated, B's is unaffected.
+        text = self._render(
+            status="invalid_problem",
+            errors=[
+                SolveError(code="A", path="x", message="one", recommended_action="fix a"),
+                SolveError(code="B", path="y", message="two", recommended_action="fix b"),
+                SolveError(code="A", path="z", message="three", recommended_action="fix a"),
+                SolveError(code="C", message="four"),
+            ],
+        )
+
+        lines = text.splitlines()
+        start = lines.index("Validation errors (4):")
+        assert lines[start + 1 :] == [
+            "  [A] x: one",
+            "    recommended action: fix a",
+            "  [B] y: two",
+            "    recommended action: fix b",
+            "  [A] z: three",
+            "  [C]: four",
+        ]
+
+    def test_recommended_action_is_deduplicated_per_block_not_across_blocks(self):
+        # Errors and warnings are separate blocks: each prints the action it
+        # carries even when the other block already did.
+        shared = "do the same thing"
+        text = self._render(
+            status="invalid_problem",
+            errors=[SolveError(code="A", message="one", recommended_action=shared)],
+            warnings=[
+                SolveError(code="W", message="two", recommended_action=shared),
+                SolveError(code="W", message="three", recommended_action=shared),
+            ],
+        )
+
+        assert text.count(f"    recommended action: {shared}") == 2
+        lines = text.splitlines()
+        start = lines.index("Warnings (2):")
+        assert lines[start + 1 :] == [
+            "  [W]: two",
+            f"    recommended action: {shared}",
+            "  [W]: three",
+        ]
 
     def test_solver_error_without_errors_keeps_the_message_fallback(self):
         text = self._render(status="solver_error", message="sampler exploded")
