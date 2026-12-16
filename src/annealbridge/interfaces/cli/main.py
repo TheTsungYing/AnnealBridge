@@ -9,38 +9,34 @@ import json
 import sys
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Annotated, Optional, TypeVar, get_args
+from typing import TYPE_CHECKING, Annotated, Optional, TypeVar, get_args
 
 import typer
-from pydantic import BaseModel, ValidationError
 
-from annealbridge.config import SettingsError
+# Only lightweight modules are imported at module level, so ``--version``,
+# ``--help`` and ``example`` load none of the models, solvers, numpy or dimod;
+# tests/unit/test_cli_startup.py guards this. Each heavy import lives inside
+# the function that uses it, and names needed only for annotations are
+# imported under TYPE_CHECKING and written as strings.
 from annealbridge.interfaces.bundled_examples import (
     EXAMPLES,
     UnknownExampleError,
     example_names,
     example_text,
 )
-from annealbridge.interfaces.capabilities import BackendCapability, build_capabilities
-from annealbridge.interfaces.composition import (
-    AppState,
-    build_state,
-    exit_on_settings_error,
-)
-from annealbridge.interfaces.problem_input import parse_problem
-from annealbridge.models import (
-    OptimizationProblem,
-    SolveError,
-    SolveResult,
-    SolverPreferences,
-)
-from annealbridge.orchestration import OptimizationService
-from annealbridge.validation import (
-    BackendRecommendationResult,
-    ProblemValidationResult,
-    expand_problem,
-)
 from annealbridge.version import package_version
+
+if TYPE_CHECKING:
+    from pydantic import BaseModel
+
+    from annealbridge.interfaces.capabilities import BackendCapability
+    from annealbridge.interfaces.composition import AppState
+    from annealbridge.models import OptimizationProblem, SolveError, SolveResult
+    from annealbridge.orchestration import OptimizationService
+    from annealbridge.validation import (
+        BackendRecommendationResult,
+        ProblemValidationResult,
+    )
 
 app = typer.Typer(
     help="Optimization Tool Middleware CLI",
@@ -149,9 +145,12 @@ def _source_name(path: Path) -> str:
     return "<stdin>" if source == STDIN_ARGUMENT else source
 
 
-def _load_problem(path: Path) -> OptimizationProblem:
+def _load_problem(path: Path) -> "OptimizationProblem":
     """Load and parse a problem JSON file (``-`` for stdin), exiting with a
     friendly error on failure."""
+    from annealbridge.interfaces.problem_input import parse_problem
+    from annealbridge.models import OptimizationProblem
+
     source = _source_name(path)
     if str(path) == STDIN_ARGUMENT:
         text = _read_stdin()
@@ -196,16 +195,25 @@ def _load_problem(path: Path) -> OptimizationProblem:
     raise typer.Exit(code=2)
 
 
-def _build_state() -> AppState:
+def _build_state() -> "AppState":
     """Wire the service from the environment, exiting cleanly on bad settings."""
+    from annealbridge.config import SettingsError
+    from annealbridge.interfaces.composition import build_state, exit_on_settings_error
+
     try:
         return build_state()
     except SettingsError as exc:
         exit_on_settings_error(exc)
 
 
-def _override_backend(problem: OptimizationProblem, backend: str) -> OptimizationProblem:
+def _override_backend(
+    problem: "OptimizationProblem", backend: str
+) -> "OptimizationProblem":
     """Return a copy of ``problem`` with ``solver.backend`` replaced by ``backend``."""
+    from pydantic import ValidationError
+
+    from annealbridge.models import SolverPreferences
+
     try:
         preferences = SolverPreferences.model_validate(
             {**problem.solver.model_dump(), "backend": backend}
@@ -222,8 +230,8 @@ def _override_backend(problem: OptimizationProblem, backend: str) -> Optimizatio
 
 
 def _override_wall_clock_limit(
-    problem: OptimizationProblem, seconds: float
-) -> OptimizationProblem:
+    problem: "OptimizationProblem", seconds: float
+) -> "OptimizationProblem":
     """Return a copy of ``problem`` with ``solver.wall_clock_limit_seconds``
     replaced by ``seconds``.
 
@@ -232,6 +240,10 @@ def _override_wall_clock_limit(
     passes through to the validator, which reports it in the command's own
     result like the same value written in the JSON.
     """
+    from pydantic import ValidationError
+
+    from annealbridge.models import SolverPreferences
+
     try:
         preferences = SolverPreferences.model_validate(
             {**problem.solver.model_dump(), "wall_clock_limit_seconds": seconds}
@@ -246,7 +258,7 @@ def _override_wall_clock_limit(
     return problem.model_copy(update={"solver": preferences})
 
 
-def _render_errors(items: Sequence[SolveError], lines: list[str], title: str) -> None:
+def _render_errors(items: Sequence["SolveError"], lines: list[str], title: str) -> None:
     """Append an ``[CODE] path: message`` block with recommended actions.
 
     The single renderer for structured errors and warnings shared by every
@@ -263,7 +275,7 @@ def _render_errors(items: Sequence[SolveError], lines: list[str], title: str) ->
             lines.append(f"    recommended action: {item.recommended_action}")
 
 
-def _render_human(problem: OptimizationProblem, result: SolveResult) -> str:
+def _render_human(problem: "OptimizationProblem", result: "SolveResult") -> str:
     """Format a SolveResult as the human-readable report from spec §29."""
     lines = [
         f"Problem:   {problem.name}",
@@ -400,7 +412,7 @@ WallClockLimitOption = Annotated[
     ),
 ]
 
-ResultT = TypeVar("ResultT", bound=BaseModel)
+ResultT = TypeVar("ResultT", bound="BaseModel")
 
 
 def _run(
@@ -408,8 +420,8 @@ def _run(
     backend: Optional[str],
     wall_clock_limit: Optional[float],
     json_output: bool,
-    call: Callable[[OptimizationService, OptimizationProblem], ResultT],
-    render: Callable[[OptimizationProblem, ResultT], str],
+    call: Callable[["OptimizationService", "OptimizationProblem"], ResultT],
+    render: Callable[["OptimizationProblem", ResultT], str],
     failed: Callable[[ResultT], bool],
 ) -> None:
     """The shared body of ``solve``, ``validate`` and ``recommend``.
@@ -461,7 +473,7 @@ def solve(
 
 
 def _render_validation(
-    problem: OptimizationProblem, result: ProblemValidationResult
+    problem: "OptimizationProblem", result: "ProblemValidationResult"
 ) -> str:
     """Format a ProblemValidationResult as the human-readable report (3a §10)."""
     model_type = result.model_type or "unknown"
@@ -506,7 +518,7 @@ def validate(
 
 
 def _render_recommendation(
-    problem: OptimizationProblem, result: BackendRecommendationResult
+    problem: "OptimizationProblem", result: "BackendRecommendationResult"
 ) -> str:
     """Format a BackendRecommendationResult as the table from 3a §25.
 
@@ -576,6 +588,8 @@ def expand(problem_file: ProblemFileArgument) -> None:
     every other check. The expanded problem goes to stdout as JSON, labelled
     version 1.2 when the input was 1.3; warnings and errors go to stderr.
     """
+    from annealbridge.validation import expand_problem
+
     problem = _load_problem(problem_file)
     # The same ceiling the service expands under; a one-shot CLI process
     # has no concurrent expansions, so it takes no gate.
@@ -617,7 +631,7 @@ def _format_limits(limits: dict[str, float | int]) -> str:
     return ", ".join(parts)
 
 
-def _render_capabilities_table(backends: list[BackendCapability]) -> str:
+def _render_capabilities_table(backends: list["BackendCapability"]) -> str:
     """Format the backend capability rows as the table from spec §30."""
     name_width = max(len("Backend"), *(len(b.name) for b in backends)) + 2
     header = (
@@ -653,6 +667,8 @@ def capabilities(
     ] = False,
 ) -> None:
     """List backends with availability, policy status and limits."""
+    from annealbridge.interfaces.capabilities import build_capabilities
+
     state = _build_state()
     if json_output:
         # The MCP tool's default view: problem_json_schema stays null, as
@@ -695,6 +711,8 @@ def example(
 @app.command("export-schema")
 def export_schema() -> None:
     """Print the OptimizationProblem JSON schema."""
+    from annealbridge.models import OptimizationProblem
+
     _echo_json(json.dumps(OptimizationProblem.model_json_schema(), indent=2))
 
 

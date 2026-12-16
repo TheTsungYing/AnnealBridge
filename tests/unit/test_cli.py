@@ -7,7 +7,8 @@ from importlib import metadata
 import pytest
 from typer.testing import CliRunner
 
-import annealbridge.interfaces.cli.main as cli_main
+import annealbridge.interfaces.capabilities as capabilities_module
+import annealbridge.interfaces.composition as composition_module
 from annealbridge.interfaces.cli.main import _render_human, app
 from annealbridge.interfaces.composition import build_state_from_policy
 from annealbridge.models import (
@@ -119,14 +120,14 @@ class TestCapabilities:
         """
         recorded: list[dict] = []
         views = []
-        original = cli_main.build_capabilities
+        original = capabilities_module.build_capabilities
 
         def spy(*args, **kwargs):
             recorded.append(kwargs)
             views.append(original(*args, **kwargs))
             return views[-1]
 
-        monkeypatch.setattr(cli_main, "build_capabilities", spy)
+        monkeypatch.setattr(capabilities_module, "build_capabilities", spy)
 
         result = runner.invoke(app, ["capabilities"])
 
@@ -177,7 +178,7 @@ class TestCapabilities:
     def _invoke_with_registry(monkeypatch, backends: dict):
         """Run ``capabilities`` against a custom registry and default policy."""
         state = build_state_from_policy(ExecutionPolicy(), SolverRegistry(backends))
-        monkeypatch.setattr(cli_main, "build_state", lambda: state)
+        monkeypatch.setattr(composition_module, "build_state", lambda: state)
         return runner.invoke(app, ["capabilities"])
 
     def test_a_raising_availability_check_only_marks_its_own_row(self, monkeypatch):
