@@ -360,7 +360,12 @@ class TestNoHardPenaltyPath:
         assert backend.solve_calls == 1
         assert "constraint-model backend" in result.message
         assert "not proven" in result.message
-        assert [w.code for w in result.warnings] == ["PARAMETER_IGNORED"]
+        # The validator's PARAMETER_IGNORED, then the advisory
+        # POSTPROCESS_RECOMMENDED (an infeasible candidate, post-processing off).
+        assert [w.code for w in result.warnings] == [
+            "PARAMETER_IGNORED",
+            "POSTPROCESS_RECOMMENDED",
+        ]
 
     def test_remote_backend_gets_no_retries_disabled_warning(self):
         # A remote no-penalty backend with retries disabled by policy: the
@@ -377,8 +382,13 @@ class TestNoHardPenaltyPath:
 
         assert result.status == "infeasible"
         assert len(result.attempts) == 1
-        # Only the validator's advice about max_retries on the CQM path.
-        assert [w.code for w in result.warnings] == ["PARAMETER_IGNORED"]
+        # The validator's advice about max_retries on the CQM path, then the
+        # advisory POSTPROCESS_RECOMMENDED (infeasible candidate, post-processing
+        # off); still no REMOTE_RETRIES_DISABLED.
+        assert [w.code for w in result.warnings] == [
+            "PARAMETER_IGNORED",
+            "POSTPROCESS_RECOMMENDED",
+        ]
         assert "constraint-model backend" in result.message
 
     def test_bqm_path_still_retries(self):

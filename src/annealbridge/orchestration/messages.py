@@ -169,6 +169,76 @@ def _postprocess_limit_warnings(
     ]
 
 
+# When a successful attempt counts as "not converged": at least this many
+# samples, of which at least 19 in 20 are different assignments. Measured on
+# main 10030cf, default parameters, 20 seeds per case: three mid-size
+# problems with hard constraints (a 60-item knapsack, a 140-variable roster,
+# an 8-city tour) gave 98-100 distinct assignments per 100 reads whenever
+# rank 1 was far from the optimum, the same problems on a backend that did
+# find the optimum at most 92, and the seven bundled examples at most 49.
+# Below the minimum a run says nothing either way (one read is always
+# "all distinct").
+_UNCONVERGED_MIN_SAMPLES = 20
+_UNCONVERGED_DISTINCT_NUMERATOR = 19
+_UNCONVERGED_DISTINCT_DENOMINATOR = 20
+
+
+def _postprocess_recommendation(
+    status: str, attempt: SolveAttempt | None, *, applicable: bool
+) -> list[SolveError]:
+    """At most one POSTPROCESS_RECOMMENDED for a result of doubtful quality.
+
+    Advice only: the status, the solutions and their ranking are whatever
+    they were, and post-processing is never switched on for the caller.
+
+    ``applicable`` is the part the service decides from the request: the
+    backend is not exhaustive, ``solver.postprocess`` is ``none``, the
+    problem has at least one hard constraint, and the wall-clock limit did
+    not cut the solve (a cut search already carries WALL_CLOCK_LIMIT_REACHED
+    and its sample counts describe a partial run). ``attempt`` is the
+    attempt the result comes from: the successful one, or the last.
+
+    Two signs, both read from that attempt's own counts:
+
+    * ``infeasible`` although candidates came back: none of them was
+      feasible and nothing tried to repair one;
+    * ``success`` with (nearly) every sample a different assignment: no two
+      reads agree on an answer, so nothing suggests the search converged
+      and rank 1 is simply the best of an unconverged sample. The share of
+      feasible samples is deliberately not used -- a penalty model can
+      return almost only feasible assignments and still be far from the
+      optimum.
+
+    Pure, so each wording and each threshold can be pinned by a test.
+    """
+    if not applicable or attempt is None:
+        return []
+    received = attempt.samples_received
+    unique = attempt.unique_samples
+    if status == "infeasible" and unique >= 1:
+        message = (
+            f"None of the {unique} distinct candidate(s) of the last attempt "
+            "satisfies the hard constraints, and post-processing is off "
+            "(solver.postprocess is none), so no infeasible sample was repaired"
+        )
+    elif (
+        status == "success"
+        and received >= _UNCONVERGED_MIN_SAMPLES
+        and unique * _UNCONVERGED_DISTINCT_DENOMINATOR
+        >= received * _UNCONVERGED_DISTINCT_NUMERATOR
+    ):
+        message = (
+            f"The {received} samples the backend returned are {unique} "
+            "different assignments: hardly any two reads agree, so the search "
+            "shows no sign of convergence and rank 1 may be far from the best "
+            "feasible solution; post-processing is off (solver.postprocess is "
+            "none), so no sample was repaired or improved"
+        )
+    else:
+        return []
+    return [catalog_error("POSTPROCESS_RECOMMENDED", message)]
+
+
 def _wall_clock_limit_warnings(
     cut_attempts: list[int], retry_skipped: bool
 ) -> list[SolveError]:

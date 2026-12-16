@@ -57,6 +57,7 @@ from annealbridge.orchestration.messages import (
     _BudgetCut,
     _infeasible_message,
     _postprocess_limit_warnings,
+    _postprocess_recommendation,
     _success_message,
     _wall_clock_limit_warnings,
 )
@@ -477,7 +478,8 @@ class OptimizationService:
         The result carries the same advisory ``warnings`` :meth:`validate`
         would give for this backend (SEED_IGNORED, LARGE_INTEGER_RANGE,
         SOFT_WEIGHT_SMALL, ...) ahead of any warning raised by the run
-        itself (REMOTE_RETRIES_DISABLED), whatever the status — they
+        itself (REMOTE_RETRIES_DISABLED, POSTPROCESS_RECOMMENDED, ...),
+        whatever the status — they
         describe the problem as submitted, and an agent that skipped
         ``validate`` must still see them. Only ``invalid_problem`` carries
         none: warnings are produced for an error-free problem only.
@@ -1188,7 +1190,44 @@ class OptimizationService:
         """
         state = _AttemptState(on_progress=on_progress, interrupt=interrupt)
         result = self._attempt_loop(problem, backend, direction, state)
+        result = self._advise_postprocess(problem, backend, result, state)
         return self._stamp_wall_clock(result, state)
+
+    @staticmethod
+    def _advise_postprocess(
+        problem: OptimizationProblem,
+        backend: SolverBackend,
+        result: SolveResult,
+        state: _AttemptState,
+    ) -> SolveResult:
+        """Add POSTPROCESS_RECOMMENDED to a result of doubtful quality.
+
+        A warning and nothing else: the status, the solutions and their
+        ranking are untouched and post-processing stays off. The signs are
+        judged by :func:`_postprocess_recommendation` from the counts of
+        the attempt the result comes from; here only whether the advice can
+        apply at all, from the request and the backend's declaration (never
+        its name): post-processing is off, the backend is not exhaustive (an
+        exhaustive one never post-processes, see ``_prepare_attempts``), the
+        problem has a hard constraint, and the wall-clock limit cut nothing.
+        A result nothing is added to is returned as it is.
+        """
+        if result.status not in ("success", "infeasible") or not state.attempts:
+            return result
+        applicable = (
+            problem.solver.postprocess == "none"
+            and not backend.capabilities.exhaustive
+            and not state.wall_clock_limit_reached
+            and any(
+                constraint.type == "hard" for constraint in problem.all_constraints()
+            )
+        )
+        advice = _postprocess_recommendation(
+            result.status, state.attempts[-1], applicable=applicable
+        )
+        if not advice:
+            return result
+        return result.model_copy(update={"warnings": [*result.warnings, *advice]})
 
     @staticmethod
     def _stamp_wall_clock(result: SolveResult, state: _AttemptState) -> SolveResult:

@@ -918,7 +918,9 @@ class TestRetryPolicyDoesNotApply:
         assert len(result.attempts) == 1
         assert result.attempts[0].penalty is None
         assert "REMOTE_RETRIES_DISABLED" not in [w.code for w in result.warnings]
-        assert result.warnings == []
+        # "No warning" about retries: the only one is the advisory
+        # POSTPROCESS_RECOMMENDED (an infeasible candidate, post-processing off).
+        assert [w.code for w in result.warnings] == ["POSTPROCESS_RECOMMENDED"]
 
     @pytest.mark.parametrize("allow_remote_retries", [False, True], ids=["off", "on"])
     def test_successful_run_makes_one_attempt_and_no_warning(

@@ -190,6 +190,18 @@ RECOMMENDED_ACTIONS: dict[str, str] = {
         "meaningless for binary variables because x*x = x; express it as a "
         "linear term on that variable instead."
     ),
+    # Advice on a finished solve, never a failure: raised when the run itself
+    # shows the answer is doubtful and post-processing was not asked for.
+    # Categorical like every entry here: the counts are in the message.
+    "POSTPROCESS_RECOMMENDED": (
+        "The run gives no evidence that the search settled on a good answer, "
+        "and post-processing was off. Set solver.postprocess to "
+        "repair_local_search and solve again: infeasible samples are repaired "
+        "and feasible ones improved by local search, every result still "
+        "re-validated against the original problem. If the answer does not "
+        "improve, raise solver.num_reads or solver.num_sweeps, or compare "
+        "with another backend."
+    ),
     "NON_FINITE_COEFFICIENT": (
         "A coefficient, rhs, constant or weight is NaN or infinite, which "
         "cannot be compiled into a solver model; replace it with a finite "

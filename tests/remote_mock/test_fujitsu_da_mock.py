@@ -1701,8 +1701,11 @@ class TestRemoteRetries:
         assert len(result.attempts) == 1
         assert fake.submit_calls == 1
         assert fake.delete_calls == 1
+        # The infeasible candidate with post-processing off also earns the
+        # advisory POSTPROCESS_RECOMMENDED, appended after the run's warning.
         assert [warning.code for warning in result.warnings] == [
-            "REMOTE_RETRIES_DISABLED"
+            "REMOTE_RETRIES_DISABLED",
+            "POSTPROCESS_RECOMMENDED",
         ]
         assert_actions_present(result)
 
@@ -1714,7 +1717,11 @@ class TestRemoteRetries:
         assert [attempt.attempt for attempt in result.attempts] == [1, 2, 3]
         assert fake.submit_calls == 3
         assert fake.delete_calls == 3
-        assert result.warnings == []
+        # No REMOTE_RETRIES_DISABLED: the only warning is the advisory
+        # POSTPROCESS_RECOMMENDED (infeasible candidates, post-processing off).
+        assert [warning.code for warning in result.warnings] == [
+            "POSTPROCESS_RECOMMENDED"
+        ]
 
     def test_over_the_remote_retry_ceiling_submits_nothing(self, monkeypatch):
         # 2026-09-09 review (F-07): opting in to remote retries does not lift

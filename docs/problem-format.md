@@ -1261,6 +1261,14 @@ plays no part. A produced assignment is marked by
 Rank 1 may therefore be an assignment the solver never returned. What the step
 did in each attempt is in [`attempts[].postprocess`](output-format.md#postprocessstats).
 
+Post-processing stays off unless the problem asks for it. When it is off and
+a run on a non-exhaustive backend gives reason to doubt the answer of a
+problem with hard constraints — nothing feasible came back, or nearly every
+sample is a different assignment — the result carries the advisory
+[`POSTPROCESS_RECOMMENDED`](errors.md#warning-codes) warning. Nothing is switched
+on for you: the warning only says that solving again with
+`"postprocess": "repair_local_search"` is worth trying.
+
 - **Off by default.** With `"none"` nothing runs and every solution carries
   `source: "solver"`. A non-default `postprocess_candidates` then raises
   `PARAMETER_IGNORED` and is not checked against any ceiling.

@@ -922,7 +922,12 @@ class TestRemoteRetryPolicy:
     def test_retries_disabled_emits_exactly_one_warning(self, monkeypatch):
         _, result = self.solve(monkeypatch, allow_remote_retries=False, max_retries=3)
 
-        assert len(result.warnings) == 1
+        # Exactly one REMOTE_RETRIES_DISABLED; the infeasible candidate with
+        # post-processing off adds the advisory POSTPROCESS_RECOMMENDED after it.
+        assert [w.code for w in result.warnings] == [
+            "REMOTE_RETRIES_DISABLED",
+            "POSTPROCESS_RECOMMENDED",
+        ]
         warning = result.warnings[0]
         assert warning.code == "REMOTE_RETRIES_DISABLED"
         assert warning.recommended_action is not None
@@ -942,7 +947,9 @@ class TestRemoteRetryPolicy:
     def test_retries_enabled_emits_no_retries_disabled_warning(self, monkeypatch):
         _, result = self.solve(monkeypatch, allow_remote_retries=True, max_retries=2)
 
-        assert result.warnings == []
+        # The only warning is the advisory POSTPROCESS_RECOMMENDED (infeasible
+        # candidates, post-processing off); no REMOTE_RETRIES_DISABLED.
+        assert [w.code for w in result.warnings] == ["POSTPROCESS_RECOMMENDED"]
         assert result.infeasibility_proven is False
 
     def test_user_requested_single_attempt_emits_no_warning(self, monkeypatch):
@@ -955,13 +962,17 @@ class TestRemoteRetryPolicy:
         assert result.status == "infeasible"
         assert len(result.attempts) == 1
         assert fake.sample_calls == 1
-        assert result.warnings == []
+        # No REMOTE_RETRIES_DISABLED: the only warning is the advisory
+        # POSTPROCESS_RECOMMENDED (infeasible candidate, post-processing off).
+        assert [w.code for w in result.warnings] == ["POSTPROCESS_RECOMMENDED"]
         assert "server policy" not in (result.message or "")
 
     def test_validator_warnings_come_before_the_run_time_warning(self, monkeypatch):
         # solve reports the validator's advice for this backend first, then
         # whatever the run itself raised: the QPU backend ignores seeds, so
-        # SEED_IGNORED precedes REMOTE_RETRIES_DISABLED.
+        # SEED_IGNORED precedes REMOTE_RETRIES_DISABLED, and the advisory
+        # POSTPROCESS_RECOMMENDED (infeasible candidate, post-processing off)
+        # is appended last.
         make_remote_available(monkeypatch, qpu_module)
         fake = FakeQPUSampler(assignments=[{"a": 0, "b": 0}])
         service = make_qpu_service(fake, allow_remote=True, allow_remote_retries=False)
@@ -972,14 +983,23 @@ class TestRemoteRetryPolicy:
         assert [warning.code for warning in result.warnings] == [
             "SEED_IGNORED",
             "REMOTE_RETRIES_DISABLED",
+            "POSTPROCESS_RECOMMENDED",
         ]
 
     def test_warning_only_when_policy_actually_cut_retries(self, monkeypatch):
         _, cut = self.solve(monkeypatch, allow_remote_retries=False, max_retries=1)
         _, not_cut = self.solve(monkeypatch, allow_remote_retries=False, max_retries=0)
 
-        assert [warning.code for warning in cut.warnings] == ["REMOTE_RETRIES_DISABLED"]
-        assert not_cut.warnings == []
+        # Both runs are infeasible with post-processing off, so both carry
+        # the advisory POSTPROCESS_RECOMMENDED; only the cut one carries
+        # REMOTE_RETRIES_DISABLED.
+        assert [warning.code for warning in cut.warnings] == [
+            "REMOTE_RETRIES_DISABLED",
+            "POSTPROCESS_RECOMMENDED",
+        ]
+        assert [warning.code for warning in not_cut.warnings] == [
+            "POSTPROCESS_RECOMMENDED"
+        ]
 
     def test_over_the_remote_retry_ceiling_never_reaches_the_sampler(self, monkeypatch):
         # 2026-09-09 review (F-07): the opt-in enables retries, it does not
