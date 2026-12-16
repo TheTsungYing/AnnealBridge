@@ -355,6 +355,17 @@ mathematically integral. Non-integer values are rejected with
 `NON_INTEGER_INEQUALITY`. Equality (`==`) constraints are not subject to this
 restriction, and no automatic scaling of fractional coefficients is performed.
 
+A fractional inequality can be rewritten by multiplying every coefficient and
+the `rhs` by the same positive integer, which leaves the set of satisfying
+assignments unchanged. For example, `0.6 x + 0.5 y <= 1` multiplied by 10
+becomes `6 x + 5 y <= 10`. The `NON_INTEGER_INEQUALITY` message gives these
+numbers — the multiplier, the scaled coefficients and the scaled `rhs` —
+whenever a multiplier of at most 1,000,000 exists. For a soft constraint, the
+violation grows by the same factor and its cost by the square of it, so divide
+the `weight` by the square of the multiplier to keep the same violation cost.
+Scaling also widens the range the slack variables must cover on the BQM path,
+adding roughly log2(multiplier) slack bits to the constraint.
+
 A hard equality with fractional coefficients is accepted, but on the BQM path
 it is best rewritten with integers. The hard penalty is derived for violations
 of at least one unit; when the common spacing of an equality's coefficients
@@ -884,12 +895,16 @@ A member must reference a binary family or a binary explicit variable
 one in its `for_each` or `where` points at `…variables[m].for_each[k]` or
 `…variables[m].where[k]`.
 
-A hard template with a `weight`, a soft one without a positive literal
-`weight`, and an inequality template whose literal coefficient or `rhs` is not
-an integer are reported once, at the template, with the codes a constraint
-gets (`HARD_CONSTRAINT_HAS_WEIGHT`, `SOFT_CONSTRAINT_MISSING_WEIGHT`,
-`NON_INTEGER_INEQUALITY`). The same rules applied to a value taken from a
-parameter are checked on each generated constraint.
+A hard template with a `weight` and a soft one without a positive literal
+`weight` are reported once, at the template's `weight`, with the codes a
+constraint gets (`HARD_CONSTRAINT_HAS_WEIGHT`,
+`SOFT_CONSTRAINT_MISSING_WEIGHT`). An inequality template whose literal `rhs`
+or literal coefficients are not integers gets `NON_INTEGER_INEQUALITY` once
+for each such value, at `constraint_templates[t].rhs` or
+`constraint_templates[t].terms[m].coefficient`. The same rules applied to a
+value taken from a parameter are checked on each generated constraint; there
+a non-integer value gives one `NON_INTEGER_INEQUALITY` per generated
+constraint, at `constraint_templates[t]`.
 
 ### The grammar
 

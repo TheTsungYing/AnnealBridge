@@ -194,14 +194,14 @@ class TestNonIntegerInequality:
         data["constraints"][0]["terms"][1]["coefficient"] = 2.5
         errors = validate_dict(data)
         assert codes(errors) == ["NON_INTEGER_INEQUALITY"]
-        assert errors[0].path == "constraints[0].terms[1]"
+        assert errors[0].path == "constraints[0]"
 
     def test_non_integer_rhs_reported(self):
         data = make_problem_dict()
         data["constraints"][0]["rhs"] = 10.5
         errors = validate_dict(data)
         assert codes(errors) == ["NON_INTEGER_INEQUALITY"]
-        assert errors[0].path == "constraints[0].rhs"
+        assert errors[0].path == "constraints[0]"
 
     def test_integer_valued_floats_allowed(self):
         data = make_problem_dict()

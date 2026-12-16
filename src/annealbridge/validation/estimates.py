@@ -25,6 +25,7 @@ internal ``__slack_total`` pseudo-variable below.
 import math
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from fractions import Fraction
 
 from annealbridge.models import (
     Constraint,
@@ -394,6 +395,80 @@ def equality_violation_step_below_one(constraint: Constraint) -> bool:
     for num, den in ratios:
         numerator = math.gcd(numerator, num * (denominator // den))
     return numerator < denominator
+
+
+# The largest multiplier :func:`suggest_integer_scaling` proposes: enough for
+# decimals of up to six places. A float that needs more is far more often
+# arithmetic noise (``0.1 + 0.2``) or a rounded ratio (``1 / 3``) than a
+# number somebody typed, and neither has a rewrite worth suggesting.
+MAX_SUGGESTED_MULTIPLIER = 1_000_000
+
+# Integers up to here are exact in float64, so a suggested value survives the
+# JSON round trip unchanged.
+_EXACT_INTEGER_LIMIT = 2**53
+
+
+@dataclass(frozen=True)
+class IntegerScaling:
+    """A multiplier that turns one constraint's numbers into integers.
+
+    ``coefficients`` holds one entry per term, in the order the terms were
+    given (repeated variables are not summed), and ``rhs`` the scaled
+    right-hand side; every value is ``multiplier`` times the original.
+    """
+
+    multiplier: int
+    coefficients: tuple[int, ...]
+    rhs: int
+
+
+def suggest_integer_scaling(
+    coefficients: Sequence[float], rhs: float
+) -> IntegerScaling | None:
+    """The smallest positive integer that makes every value an integer.
+
+    For the NON_INTEGER_INEQUALITY message only: the validator never rewrites
+    a constraint, it tells the caller what the rewrite would be.
+
+    A JSON number such as ``0.6`` is not a binary fraction, so its float has
+    no small exact multiplier (the exact value is a ratio over ``2**54``).
+    Each value is therefore read as the shortest decimal that round-trips to
+    the same float -- ``repr``, which is what a document parsed to that float
+    most plausibly said -- and taken as that exact rational (``0.6`` is
+    ``3/5``). The multiplier is the least common multiple of the
+    denominators, so nothing smaller works for these decimals.
+
+    ``None`` -- no suggestion -- when
+
+    * a value is not finite;
+    * the multiplier would exceed :data:`MAX_SUGGESTED_MULTIPLIER`: ``1/3``
+      and ``0.30000000000000004`` end here, their intended value is unknown
+      and is not guessed;
+    * a scaled value is beyond ``2**53``, or dividing it by the multiplier
+      does not give the original float back. The second cannot happen for a
+      value read through ``repr`` (integer division is correctly rounded);
+      it is checked so a wrong number can never be printed.
+
+    Values that are all integers already give multiplier ``1``.
+    """
+    values = [*coefficients, rhs]
+    if not all(math.isfinite(value) for value in values):
+        return None
+    ratios = [Fraction(repr(float(value))) for value in values]
+    multiplier = 1
+    for ratio in ratios:
+        multiplier = math.lcm(multiplier, ratio.denominator)
+        if multiplier > MAX_SUGGESTED_MULTIPLIER:
+            return None
+    scaled: list[int] = []
+    for value, ratio in zip(values, ratios, strict=True):
+        integer = ratio.numerator * (multiplier // ratio.denominator)
+        if abs(integer) > _EXACT_INTEGER_LIMIT or integer / multiplier != value:
+            return None
+        scaled.append(integer)
+    return IntegerScaling(
+        multiplier=multiplier, coefficients=tuple(scaled[:-1]), rhs=scaled[-1]
+    )
 
 
 @dataclass(frozen=True)

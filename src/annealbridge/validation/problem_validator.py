@@ -47,6 +47,7 @@ from annealbridge.models import (
 )
 from annealbridge.models.reflection import is_number_type, model_class, union_members
 from annealbridge.validation.estimates import (
+    MAX_SUGGESTED_MULTIPLIER,
     Bounds,
     ProblemAnalysis,
     accumulate_terms,
@@ -60,6 +61,7 @@ from annealbridge.validation.estimates import (
     estimate_model_variables,
     integer_encoding_bits,
     lhs_bounds,
+    suggest_integer_scaling,
     variable_bounds,
 )
 from annealbridge.validation.expansion import (
@@ -1876,6 +1878,9 @@ def _check_constraint(
         )
 
     is_inequality = constraint.operator in ("<=", ">=")
+    # Every non-integer value of an inequality, as the message names it. One
+    # error per constraint: the fix is one rewrite of the whole constraint.
+    fractional: list[str] = []
     for term_index, term in enumerate(constraint.terms):
         path = f"{base}.terms[{term_index}]"
         if term.variable not in known_variables:
@@ -1883,12 +1888,16 @@ def _check_constraint(
         if not math.isfinite(term.coefficient):
             errors.append(_non_finite(f"coefficient {term.coefficient}", path))
         elif is_inequality and not term.coefficient.is_integer():
-            errors.append(_non_integer_inequality(constraint, term.coefficient, path))
+            fractional.append(f"{term.coefficient} for {term.variable}")
 
     if not math.isfinite(constraint.rhs):
         errors.append(_non_finite(f"rhs {constraint.rhs}", f"{base}.rhs"))
     elif is_inequality and not constraint.rhs.is_integer():
-        errors.append(_non_integer_inequality(constraint, constraint.rhs, f"{base}.rhs"))
+        fractional.append(f"rhs {constraint.rhs}")
+    if fractional:
+        errors.append(
+            _non_integer_inequality(constraint, base, fractional, safe_bounds)
+        )
 
     if constraint.type == "hard":
         if constraint.weight is not None:
@@ -2026,10 +2035,12 @@ def _check_inequality_magnitude(
     if any(safe_bounds.get(term.variable, (0, 1)) is None for term in constraint.terms):
         return True
 
-    magnitude = abs(int(constraint.rhs))
-    for term in constraint.terms:
-        lower, upper = safe_bounds.get(term.variable) or (0, 1)
-        magnitude += abs(int(term.coefficient)) * max(abs(lower), abs(upper))
+    magnitude = _inequality_magnitude(
+        constraint,
+        [int(term.coefficient) for term in constraint.terms],
+        int(constraint.rhs),
+        safe_bounds,
+    )
     if magnitude <= INEQUALITY_MAGNITUDE_LIMIT:
         return True
     errors.append(
@@ -2046,6 +2057,27 @@ def _check_inequality_magnitude(
         )
     )
     return False
+
+
+def _inequality_magnitude(
+    constraint: Constraint,
+    coefficients: list[int],
+    rhs: int,
+    safe_bounds: dict[str, tuple[int, int] | None],
+) -> int:
+    """``sum(|coefficient| * max|bound|) + |rhs|`` in exact integer arithmetic.
+
+    The quantity INEQUALITY_MAGNITUDE_TOO_LARGE limits, for ``constraint``'s
+    terms with ``coefficients`` (one per term, in order) and ``rhs`` in place
+    of its own values: its own for the check itself, the scaled ones for the
+    NON_INTEGER_INEQUALITY suggestion. A variable the problem does not
+    declare counts as binary; the caller has ruled out illegal bounds.
+    """
+    magnitude = abs(rhs)
+    for term, coefficient in zip(constraint.terms, coefficients, strict=True):
+        lower, upper = safe_bounds.get(term.variable) or (0, 1)
+        magnitude += abs(coefficient) * max(abs(lower), abs(upper))
+    return magnitude
 
 
 def _check_trivially_infeasible(
@@ -2267,14 +2299,112 @@ def _non_finite(what: str, path: str) -> SolveError:
     )
 
 
+# How much of a constraint a NON_INTEGER_INEQUALITY message spells out: the
+# offending values it lists, and the terms whose scaled coefficients it
+# prints. Past either the message gives the count or the multiplier alone, so
+# one wide constraint cannot produce a message of unbounded length.
+_LISTED_FRACTIONAL_VALUES = 5
+_LISTED_SCALED_TERMS = 20
+
+
 def _non_integer_inequality(
-    constraint: Constraint, value: float, path: str
+    constraint: Constraint,
+    base: str,
+    fractional: list[str],
+    safe_bounds: dict[str, tuple[int, int] | None],
 ) -> SolveError:
+    """One NON_INTEGER_INEQUALITY for the whole constraint, with its rewrite.
+
+    ``fractional`` names every non-integer coefficient and rhs. The message
+    lists them and, when :func:`_integer_rewrite` finds one, the multiplier
+    and the numbers it leads to. Nothing is rewritten: the constraint is
+    refused either way.
+    """
+    listed = ", ".join(fractional[:_LISTED_FRACTIONAL_VALUES])
+    if len(fractional) > _LISTED_FRACTIONAL_VALUES:
+        listed += f" and {len(fractional) - _LISTED_FRACTIONAL_VALUES} more"
     return _error(
         code="NON_INTEGER_INEQUALITY",
-        path=path,
+        path=base,
         message=(
             f"Inequality constraint {constraint.id} requires integer coefficients "
-            f"and rhs for slack encoding, got {value}"
+            f"and rhs for slack encoding, got {listed}"
+            f"{_integer_rewrite(constraint, safe_bounds)}"
         ),
     )
+
+
+def _integer_rewrite(
+    constraint: Constraint, safe_bounds: dict[str, tuple[int, int] | None]
+) -> str:
+    """The rest of a NON_INTEGER_INEQUALITY message: how to rewrite the constraint.
+
+    Multiplying both sides of an inequality by a positive integer changes
+    nothing about which assignments satisfy it, whatever the variables'
+    types, so the multiplier of :func:`suggest_integer_scaling` gives an
+    equivalent constraint with integer numbers. Two things the multiplier
+    does change are said as well:
+
+    * a soft constraint costs ``weight * violation**2``, and the violation
+      grows with the multiplier, so its weight has to be divided by the
+      multiplier squared;
+    * a hard constraint whose coefficients are integers already has an
+      integer left-hand side for every assignment, so rounding the rhs
+      (down for ``<=``, up for ``>=``) is the same constraint and needs no
+      scaling. Not offered for a soft constraint: there the rhs also sets
+      how large a violation is.
+
+    No numbers, only the reason, when there is no multiplier within
+    :data:`MAX_SUGGESTED_MULTIPLIER` or the scaled constraint would be
+    INEQUALITY_MAGNITUDE_TOO_LARGE. Empty when another value of the
+    constraint is not finite: that value has its own error and nothing can
+    be computed around it.
+    """
+    coefficients = [term.coefficient for term in constraint.terms]
+    if not all(math.isfinite(value) for value in (*coefficients, constraint.rhs)):
+        return ""
+    scaling = suggest_integer_scaling(coefficients, constraint.rhs)
+    if scaling is None:
+        return (
+            f"; no multiplier up to {MAX_SUGGESTED_MULTIPLIER} turns every value "
+            "into an exactly representable integer, so no rewrite is suggested"
+        )
+    legal_bounds = all(
+        safe_bounds.get(term.variable, (0, 1)) is not None for term in constraint.terms
+    )
+    if legal_bounds and (
+        _inequality_magnitude(
+            constraint, list(scaling.coefficients), scaling.rhs, safe_bounds
+        )
+        > INEQUALITY_MAGNITUDE_LIMIT
+    ):
+        return (
+            "; the multiplier that makes every value an integer would push the "
+            "constraint past the 2^53 magnitude limit, so no rewrite is suggested"
+        )
+
+    multiplier = scaling.multiplier
+    hint = (
+        f"; multiplying every coefficient and the rhs by {multiplier} keeps the "
+        "meaning and gives "
+    )
+    if 0 < len(scaling.coefficients) <= _LISTED_SCALED_TERMS:
+        scaled = ", ".join(str(value) for value in scaling.coefficients)
+        hint += f"coefficients {scaled} (in terms order) and "
+    hint += f"rhs {scaling.rhs}"
+    if constraint.type == "soft":
+        hint += (
+            f"; it is a soft constraint, so also divide its weight by "
+            f"{multiplier * multiplier} to keep the same violation cost"
+        )
+    elif coefficients and all(value.is_integer() for value in coefficients):
+        rounded = (
+            math.floor(constraint.rhs)
+            if constraint.operator == "<="
+            else math.ceil(constraint.rhs)
+        )
+        hint += (
+            "; the left-hand side only takes integer values, so keeping the "
+            f"coefficients and writing rhs {rounded} is the same constraint"
+        )
+    return hint
