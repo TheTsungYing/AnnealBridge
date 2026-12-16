@@ -5,6 +5,7 @@ from typing import Literal
 from pydantic import Field
 
 from annealbridge.models.objective import LinearTerm
+from annealbridge.models.operators import ComparisonOperator
 from annealbridge.models.quantities import Quantity
 from annealbridge.models.strict import InputModel
 
@@ -45,10 +46,12 @@ class Constraint(InputModel):
             "Must be non-empty; there is no quadratic constraint form."
         )
     )
-    operator: Literal["==", "<=", ">="] = Field(
+    operator: ComparisonOperator = Field(
         description=(
             "How the left-hand side is compared against rhs. Inequalities "
-            "require integral coefficients and rhs."
+            "require integral coefficients and rhs. There is no strict < or "
+            "> and no !=: write lhs < n as lhs <= n - 1 and lhs > n as "
+            "lhs >= n + 1."
         )
     )
     rhs: Quantity = Field(

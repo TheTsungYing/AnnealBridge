@@ -96,7 +96,7 @@ objective, soft constraints, and more solver preferences:
 | `description` | string \| null | no | `null` | Free text for humans. Never sent to a remote vendor. |
 | `variables` | array of [Variable](#variables) | **yes** | — | The decision variables. At least one is required (`NO_VARIABLES`). |
 | `objective` | [Objective](#objective) | **yes** | — | What to minimize or maximize. |
-| `constraints` | array of [Constraint](#constraints) | **yes** | — | Hard and soft linear constraints. Required even when there are none: may be empty (`[]`). |
+| `constraints` | array of [Constraint](#constraints) | **yes** | — | Hard and soft linear constraints. Required even when there are none: may be empty (`[]`). When it is omitted, the `MISSING_FIELD` message says to write `"constraints": []`. |
 | `cardinality_constraints` | array of [CardinalityConstraint](#cardinality-constraints-version-12) | no | `[]` | Version 1.2: how many of a set of binary variables are chosen (exactly, at most or at least *k*). |
 | `index_sets` | array of [IndexSet](#index_sets) | no | `[]` | Version 1.3: ordered sets of elements that template indices range over. |
 | `parameters` | array of [Parameter](#parameters) | no | `[]` | Version 1.3: tables of numbers keyed by index set elements. |
@@ -317,7 +317,7 @@ A **quadratic term** is
 | `description` | string \| null | no | `null` | Free text for humans. |
 | `type` | `"hard"` \| `"soft"` | **yes** | — | `hard` must be satisfied; `soft` is a weighted preference. |
 | `terms` | array of linear term | **yes** | — | The left-hand side. Must be non-empty. |
-| `operator` | `"=="` \| `"<="` \| `">="` | **yes** | — | Comparison against `rhs`. |
+| `operator` | `"=="` \| `"<="` \| `">="` | **yes** | — | Comparison against `rhs`. There is no `<`, `>` or `!=`: every variable is integer-valued and an inequality has integer coefficients and rhs, so write `lhs < n` as `lhs <= n - 1` and `lhs > n` as `lhs >= n + 1`; `lhs != n` has no single-constraint form (model the either-or with an extra binary variable that selects the side). Equality is `==`, not `=`. |
 | `rhs` | number | **yes** | — | The right-hand side. |
 | `weight` | number \| null | soft only | `null` | Cost per unit of squared violation, in objective units. |
 
@@ -565,7 +565,7 @@ rules are all cardinality constraints:
 | `description` | string \| null | no | `null` | Free text for humans. Never sent to a remote vendor. |
 | `type` | `"hard"` \| `"soft"` | **yes** | — | As for a linear constraint. |
 | `variables` | array of string | **yes** | — | The binary variables counted; each one that takes the value 1 counts once. Non-empty, each name at most once. |
-| `operator` | `"=="` \| `"<="` \| `">="` | **yes** | — | How the count compares with `rhs`. |
+| `operator` | `"=="` \| `"<="` \| `">="` | **yes** | — | How the count compares with `rhs`. As for a constraint, there is no `<`, `>` or `!=`. |
 | `rhs` | integer | **yes** | — | The count *k*, with \|`rhs`\| ≤ 2³¹ − 1. A fractional number, a string, a boolean or a larger integer is a schema error (`INVALID_FIELD_VALUE` at `cardinality_constraints[i].rhs`). |
 | `weight` | number \| null | soft only | `null` | Cost per unit of squared violation, in objective units; the violation is how many variables the count is off by. |
 

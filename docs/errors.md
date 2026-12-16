@@ -48,8 +48,8 @@ schema, so it never became a problem the validator could check (see
 | Code | What it means | Recommended action (summary) |
 | --- | --- | --- |
 | `UNKNOWN_FIELD` | The document carries a field the problem schema does not declare, at any level. Unknown fields are refused, never dropped: an invented field could otherwise silently change the problem. | The field is not part of the problem schema and unknown fields are never ignored; remove it, or use the field the schema declares for that purpose. Read the schema before inventing a field: get_optimization_capabilities with include_schema true, the annealbridge://schema resource, or annealbridge export-schema. |
-| `MISSING_FIELD` | A field the problem schema requires is absent, for example `objective` or a variable's `name`. | A field the problem schema requires is absent; add it at the reported path (the schema lists every required field: get_optimization_capabilities with include_schema true, the annealbridge://schema resource, or annealbridge export-schema). |
-| `INVALID_FIELD_VALUE` | A value has the wrong type or is not one of the allowed values — a string or a boolean in a numeric field, an operator outside `==` / `<=` / `>=`, an unknown backend name — or the problem itself is not a JSON object (then `path` is `null`). | The value at the reported path has the wrong type or is not one of the allowed values, as the message describes; replace it with a value of the type the problem schema declares (numbers as JSON numbers, not strings or booleans; an operator as one of the listed symbols). |
+| `MISSING_FIELD` | A field the problem schema requires is absent, for example `objective` or a variable's `name`. A missing top-level `constraints` says to write `"constraints": []` when the problem has none. | A field the problem schema requires is absent; add it at the reported path (the schema lists every required field: get_optimization_capabilities with include_schema true, the annealbridge://schema resource, or annealbridge export-schema). |
+| `INVALID_FIELD_VALUE` | A value has the wrong type or is not one of the allowed values — a string or a boolean in a numeric field, an operator outside `==` / `<=` / `>=`, an unknown backend name — or the problem itself is not a JSON object (then `path` is `null`). For the operators `<`, `>`, `!=` and `=` the message adds a fixed rewrite hint: `<` becomes `<= n - 1`, `>` becomes `>= n + 1`, `!=` has no single-constraint form, `=` becomes `==` (see [Schema errors](#schema-errors)). | The value at the reported path has the wrong type or is not one of the allowed values, as the message describes; replace it with a value of the type the problem schema declares (numbers as JSON numbers, not strings or booleans; an operator as one of the listed symbols). |
 | `NO_VARIABLES` | The problem declares no variables, so there is nothing to optimize. | Declare at least one variable. |
 | `UNKNOWN_VARIABLE` | A term, or a cardinality constraint's `variables` list, references a variable that is not declared. | Add the variable, or correct the name in the term. |
 | `DUPLICATE_VARIABLE` | The same variable name is declared more than once. | Remove the duplicate declarations. |
@@ -211,6 +211,33 @@ way, so they report the same codes for the same document.
   `Input should be '==', '<=' or '>='`). It never echoes the submitted value
   and never links to external documentation, since a document can carry
   anything a user typed.
+- **Operator hints.** An `operator` of `<`, `>`, `!=` or `=` — in a
+  constraint, a cardinality constraint or either template — is still an
+  `INVALID_FIELD_VALUE` whose message opens with
+  `Input should be '==', '<=' or '>='`, followed by a fixed hint chosen by the
+  symbol (the hint is fixed text, so the submitted value is still not
+  echoed):
+  - `<`: there is no strict `<`; every variable takes integer values and an
+    inequality needs integer coefficients and rhs, so `lhs < n` is the same
+    as `lhs <= n - 1` (`< 10` becomes `<= 9`).
+  - `>`: likewise, `lhs > n` is the same as `lhs >= n + 1` (`> 3` becomes
+    `>= 4`).
+  - `!=`: there is no direct form; `lhs != n` means `lhs <= n - 1` or
+    `lhs >= n + 1`, an either-or one linear constraint cannot express. Model
+    it with an extra binary variable that selects the side, or restate the
+    requirement.
+  - `=`: write equality as `==`.
+
+  Any other value outside the three symbols gets the plain
+  `Input should be '==', '<=' or '>='`. In full, the message for `<` reads:
+
+  ```text
+  Input should be '==', '<=' or '>='; there is no strict '<': every variable takes integer values and an inequality needs integer coefficients and rhs, so lhs < n is the same as lhs <= n - 1 (for example, < 10 becomes <= 9)
+  ```
+- **Missing `constraints`.** A missing field is reported as
+  `Field required`; for the top-level `constraints` the message adds
+  `; write "constraints": [] when the problem has none`. The field stays
+  required even when a problem has no constraints.
 
 Over MCP, `validate_optimization_problem`, `recommend_backend` and
 `solve_optimization` return schema errors as a structured result, not as a

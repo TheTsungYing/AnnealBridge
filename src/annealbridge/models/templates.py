@@ -25,6 +25,7 @@ from typing import Annotated, Literal
 
 from pydantic import BeforeValidator, Field, StringConstraints, ValidationInfo
 
+from annealbridge.models.operators import ComparisonOperator
 from annealbridge.models.quantities import Count, Quantity
 from annealbridge.models.strict import InputModel
 
@@ -337,7 +338,7 @@ class ConstraintTemplate(InputModel):
             "for each of its own bindings, which may use the constraint's."
         )
     )
-    operator: Literal["==", "<=", ">="] = Field(description="As for a constraint.")
+    operator: ComparisonOperator = Field(description="As for a constraint.")
     rhs: NumberOrReference = Field(
         description="A JSON number, or a parameter reference string."
     )
@@ -404,7 +405,7 @@ class CardinalityConstraintTemplate(InputModel):
             "object repeats its variable over its own for_each."
         )
     )
-    operator: Literal["==", "<=", ">="] = Field(
+    operator: ComparisonOperator = Field(
         description="As for a cardinality constraint."
     )
     rhs: CountOrReference = Field(

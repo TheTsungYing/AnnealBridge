@@ -78,7 +78,12 @@ def _schema_error(detail: ErrorDetails) -> SolveError:
             "UNKNOWN_FIELD", "unknown field, not in the problem schema", path=path
         )
     if kind == "missing":
-        return catalog_error("MISSING_FIELD", detail["msg"], path=path)
+        message = detail["msg"]
+        if path == "constraints":
+            # The one required list a problem may legitimately have nothing
+            # to put in: say what to write instead of leaving it to a guess.
+            message += '; write "constraints": [] when the problem has none'
+        return catalog_error("MISSING_FIELD", message, path=path)
     if path is None and kind == "model_type":
         # The document itself is not an object (a string, a list, null).
         return catalog_error(

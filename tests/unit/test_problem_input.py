@@ -30,6 +30,9 @@ from annealbridge.version import package_version
 from tests.conftest import EXAMPLES_DIR
 
 SENTINEL = "SECRET_SENTINEL_123"
+MISSING_CONSTRAINTS_MESSAGE = (
+    'Field required; write "constraints": [] when the problem has none'
+)
 
 
 def _knapsack() -> dict:
@@ -95,6 +98,46 @@ class TestErrorKinds:
         assert error.path == "variables[1].name"
         assert error.message == "Field required"
 
+    def test_missing_constraints_says_to_write_an_empty_list(self):
+        document = _knapsack()
+        del document["constraints"]
+
+        (error,) = _errors(document)
+
+        assert error.code == "MISSING_FIELD"
+        assert error.path == "constraints"
+        assert error.message == MISSING_CONSTRAINTS_MESSAGE
+
+    def test_missing_constraints_message_reaches_the_solve_result(self):
+        document = _knapsack()
+        del document["constraints"]
+
+        result = invalid_solve_result(_errors(document), time.perf_counter())
+
+        assert result.message == MISSING_CONSTRAINTS_MESSAGE
+
+    @pytest.mark.parametrize(
+        "path",
+        ["objective", "name", "variables[0].name", "constraints[0].rhs"],
+    )
+    def test_any_other_missing_field_keeps_the_plain_message(self, path):
+        document = _knapsack()
+        node = document
+        keys = path.split(".")
+        for key in keys[:-1]:
+            if key.endswith("]"):
+                key, _, index = key[:-1].partition("[")
+                node = node[key][int(index)]
+            else:
+                node = node[key]
+        del node[keys[-1]]
+
+        (error,) = _errors(document)
+
+        assert error.code == "MISSING_FIELD"
+        assert error.path == path
+        assert error.message == "Field required"
+
     def test_wrong_literal_is_invalid_field_value(self):
         document = _knapsack()
         document["constraints"][0]["operator"] = "<"
@@ -103,7 +146,12 @@ class TestErrorKinds:
 
         assert error.code == "INVALID_FIELD_VALUE"
         assert error.path == "constraints[0].operator"
-        assert error.message == "Input should be '==', '<=' or '>='"
+        assert error.message == (
+            "Input should be '==', '<=' or '>='; there is no strict '<': every "
+            "variable takes integer values and an inequality needs integer "
+            "coefficients and rhs, so lhs < n is the same as lhs <= n - 1 "
+            "(for example, < 10 becomes <= 9)"
+        )
 
     def test_null_in_a_numeric_field_is_invalid_field_value(self):
         document = _knapsack()

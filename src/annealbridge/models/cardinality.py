@@ -36,6 +36,7 @@ from pydantic import ConfigDict, Field
 
 from annealbridge.models.constraint import Constraint
 from annealbridge.models.objective import LinearTerm
+from annealbridge.models.operators import ComparisonOperator
 from annealbridge.models.quantities import Count, Quantity
 from annealbridge.models.strict import InputModel
 
@@ -99,7 +100,7 @@ class CardinalityConstraint(InputModel):
             "constraints."
         )
     )
-    operator: Literal["==", "<=", ">="] = Field(
+    operator: ComparisonOperator = Field(
         description=(
             "How the number of chosen variables is compared against rhs: "
             '"==" exactly, "<=" at most, ">=" at least. A hard "<=" with rhs '
