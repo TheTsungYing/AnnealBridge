@@ -15,15 +15,32 @@ It deliberately lives outside ``annealbridge.interfaces.mcp``: that package's
 ``__init__`` imports the server eagerly, so a module inside it would trigger
 the very ``mcp`` import this script exists to report on.
 
+``--version`` is answered here, before the server is imported, so a core-only
+install can still report which annealbridge it is: the version on stdout and
+exit code 0, plus one stderr note that the server itself needs the extra.
+Only ``annealbridge.version`` is imported for that, a standard-library-only
+core module.
+
 ``run`` is the shared body: the ``annealbridge mcp`` subcommand calls it too,
-so both entry points report a missing extra identically.
+so both entry points report a missing extra, and answer ``--version``,
+identically.
 """
 
+import argparse
+import importlib.util
 import sys
 from collections.abc import Sequence
 
+from annealbridge.version import package_version
+
 MISSING_EXTRA_MESSAGE = (
     'Error: the MCP server needs the optional "mcp" dependency; '
+    'install it with: pip install "annealbridge[mcp]"'
+)
+
+
+MISSING_EXTRA_NOTE = (
+    'Note: the MCP server itself needs the optional "mcp" dependency; '
     'install it with: pip install "annealbridge[mcp]"'
 )
 
@@ -58,14 +75,41 @@ def _mcp_import_problem(exc: ImportError) -> str | None:
     return INCOMPATIBLE_MCP_MESSAGE
 
 
+def answer_version_request(argv: Sequence[str] | None, prog: str) -> None:
+    """Print ``annealbridge <version>`` and exit 0 if ``argv`` asks for
+    ``--version``; otherwise return without printing anything.
+
+    Only ``--version`` is recognised; every other argument, ``--help``
+    included, is left to the server's full parser. That parser needs the
+    settings, and on a core-only install it cannot be imported at all, while
+    the version needs neither. When the ``mcp`` package is absent, one stderr
+    line notes that the server itself still needs the extra, so a successful
+    ``--version`` is not mistaken for a usable server; stdout stays exactly
+    the version line either way, for scripts that parse it.
+    """
+    parser = argparse.ArgumentParser(prog=prog, add_help=False)
+    parser.add_argument("--version", action="store_true")
+    args, _ = parser.parse_known_args(argv)
+    if not args.version:
+        return
+    print(f"annealbridge {package_version()}")
+    if importlib.util.find_spec("mcp") is None:
+        print(MISSING_EXTRA_NOTE, file=sys.stderr)
+    sys.exit(0)
+
+
 def run(argv: Sequence[str] | None = None, prog: str = "annealbridge-mcp") -> None:
     """Start the MCP server, or report an unusable ``mcp`` package and exit 2.
 
-    A missing ``[mcp]`` extra gets the install hint, an incompatible ``mcp``
-    release the upgrade hint. ``argv`` and ``prog`` are passed through to
-    the server's own parser so the ``annealbridge mcp`` subcommand shares
-    this guard; their defaults are the console script's behaviour.
+    ``--version`` is answered first, before the server is imported, so it
+    prints the version and exits 0 even on a core-only install (see
+    :func:`answer_version_request`). Otherwise a missing ``[mcp]`` extra gets
+    the install hint, an incompatible ``mcp`` release the upgrade hint.
+    ``argv`` and ``prog`` are passed through to the server's own parser so
+    the ``annealbridge mcp`` subcommand shares this guard; their defaults are
+    the console script's behaviour.
     """
+    answer_version_request(argv, prog)
     try:
         from annealbridge.interfaces.mcp.server import main as server_main
     except ImportError as exc:

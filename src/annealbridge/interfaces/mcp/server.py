@@ -36,6 +36,7 @@ from annealbridge.interfaces.mcp.tool_surface import (
     published_output_schema,
     unknown_argument_message,
 )
+from annealbridge.interfaces.mcp_entrypoint import answer_version_request
 from annealbridge.version import package_version
 
 if TYPE_CHECKING:
@@ -398,9 +399,12 @@ def main(argv: Sequence[str] | None = None, prog: str = "annealbridge-mcp") -> N
     with exit code 2 instead of a traceback. Logs go to stderr only, in the
     ``%(asctime)s %(levelname)s %(name)s: %(message)s`` format.
 
-    ``--version`` is answered first, before the settings are read: it prints
+    ``--version`` is answered first, before the settings are read, by
+    ``mcp_entrypoint.answer_version_request``: it prints
     ``annealbridge <version>`` and exits 0 even when those settings are
-    invalid, and logs no unknown-variable warning.
+    invalid, and logs no unknown-variable warning. The shim answers it the
+    same way before importing this module, which is how a core-only install
+    still gets the version.
 
     The ``annealbridge-mcp`` console script does not point here directly: it
     enters through ``annealbridge.interfaces.mcp_entrypoint``, which imports
@@ -416,9 +420,9 @@ def main(argv: Sequence[str] | None = None, prog: str = "annealbridge-mcp") -> N
     """
     # Only --version is recognised here; everything else, --help included,
     # is left to the full parser, which needs the settings for its defaults.
-    version_parser = argparse.ArgumentParser(prog=prog, add_help=False)
-    _add_version_argument(version_parser)
-    version_parser.parse_known_args(argv)
+    # The same check the console-script shim runs, so ``python -m`` and a
+    # direct call answer it identically.
+    answer_version_request(argv, prog)
     # Logging is configured before the settings are read, so even the
     # unknown-variable WARNING they may log comes out in this format.
     # ``force=True`` is required: constructing ``MCPServer`` at import time
