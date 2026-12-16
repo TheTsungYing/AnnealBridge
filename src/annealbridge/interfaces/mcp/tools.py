@@ -30,7 +30,7 @@ from typing import Annotated, Any
 import anyio
 import anyio.lowlevel
 from mcp.server.mcpserver import Context
-from pydantic import Field, WrapValidator
+from pydantic import Field, WithJsonSchema, WrapValidator
 
 from annealbridge.interfaces.mcp.models import (
     OptimizationCapabilities,
@@ -57,18 +57,45 @@ from annealbridge.validation import (
 
 logger = logging.getLogger(__name__)
 
-# The ``problem`` argument as the tools declare it. The JSON schema a host
-# sees is exactly ``OptimizationProblem``'s — same ``$defs``, same
-# ``additionalProperties: false``, byte for byte what the bare annotation
-# publishes — but the wrap validator hands the tool the submitted value
-# without validating it. The SDK validates arguments before the tool runs
-# and turns a failure into a plain-text tool error; parsing inside the tool
-# instead (``parse_problem``) lets a document that does not fit the schema
-# come back as ``invalid_problem`` / ``valid: false`` with catalog codes,
-# the same shape as a semantic error. The value is therefore *raw* (a dict,
-# or whatever the host sent) until ``_parse`` has run.
-ProblemArgument = Annotated[
-    OptimizationProblem, WrapValidator(lambda value, _handler: value)
+# The ``problem`` argument as the tools declare it. The wrap validator hands
+# the tool the submitted value without validating it: the SDK validates
+# arguments before the tool runs and turns a failure into a plain-text tool
+# error, whereas parsing inside the tool (``parse_problem``) lets a document
+# that does not fit the schema come back as ``invalid_problem`` /
+# ``valid: false`` with catalog codes, the same shape as a semantic error.
+# The value is therefore *raw* (a dict, or whatever the host sent) until
+# ``_parse`` has run — and what a tool accepts is decided there, by the
+# model, never by the schema a host was shown.
+_unvalidated = WrapValidator(lambda value, _handler: value)
+
+# ``solve_optimization`` is the one tool that publishes the problem schema:
+# structurally ``OptimizationProblem``'s own — same ``$defs``, same
+# ``additionalProperties: false`` at every level — with the descriptions cut
+# to a sentence at the ``tools/list`` boundary (``tool_surface``).
+ProblemArgument = Annotated[OptimizationProblem, _unvalidated]
+
+# ``validate_optimization_problem`` and ``recommend_backend`` take the very
+# same document but publish it as a bare object that points at the schema
+# instead of repeating it: three copies of the problem schema were most of
+# what ``tools/list`` weighed. Looser for the host, not for the server — the
+# document goes through the same ``parse_problem`` either way, so every
+# unknown field, missing field and wrong type is still reported with its
+# code, path and recommended_action.
+ProblemDocumentArgument = Annotated[
+    OptimizationProblem,
+    _unvalidated,
+    WithJsonSchema(
+        {
+            "type": "object",
+            "description": (
+                "The problem document, exactly as solve_optimization takes "
+                "it: that tool's problem parameter publishes the schema, and "
+                "the annealbridge://schema resource (or "
+                "get_optimization_capabilities with include_schema: true) "
+                "has every field's full description."
+            ),
+        }
+    ),
 ]
 
 
@@ -179,26 +206,18 @@ async def get_optimization_capabilities(
     example in the server instructions already shows the document shape. This
     performs no solving and no network requests.
 
-    The full problem JSON schema is several times the size of everything
-    else, so problem_json_schema is null unless include_schema is true. Ask
-    for it when the document needs more than the example shows — integer
-    variables, soft constraints, cardinality constraints, templates, solver
-    preferences — or before inventing a field; every field description is
-    in it.
+    problem_json_schema is null unless include_schema is true: the full
+    problem JSON schema, with every field's complete description, is several
+    times the size of everything else here. Ask for it (or read the
+    annealbridge://schema resource) when the document needs more than the
+    example shows, or before inventing a field.
 
-    supported_variable_types lists the variable types a problem may declare —
-    "binary" and "integer" — and schema_versions lists every problem schema
-    version this server accepts, newest last; each version accepts everything
-    the one before it does. Integer variables are only allowed when the
-    problem carries "version": "1.1" or later at its top level,
-    cardinality_constraints (exactly, at most or at least k of a set of
-    binary variables chosen) only with "version": "1.2" or later, and
-    index_sets, parameters, variable_families and the *_templates fields (a
-    large, regular problem written once over index sets, which the server
-    expands into ordinary entries) only with "version": "1.3", which accepts
-    every "1.2" document too; "version": "1.0" accepts binary variables and
-    linear constraints only. supported_constraint_operators applies to
-    cardinality constraints too.
+    schema_versions lists every problem schema version this server accepts,
+    newest last; each accepts everything the one before it does. "1.0" covers
+    binary variables and linear constraints, "1.1" adds integer variables,
+    "1.2" cardinality_constraints and "1.3" templates (index_sets,
+    parameters, variable_families and the *_templates fields).
+    supported_constraint_operators applies to cardinality constraints too.
     """
     state = get_state()
     return await anyio.to_thread.run_sync(
@@ -213,53 +232,41 @@ async def get_optimization_capabilities(
 
 @mcp.tool()
 async def validate_optimization_problem(
-    problem: ProblemArgument,
+    problem: ProblemDocumentArgument,
 ) -> ProblemValidationResult:
     """Check a structured optimization problem without solving it.
 
-    Returns semantic errors (each with a recommended_action), advisory
-    warnings, and an estimate of the compiled variable count including slack
-    bits. Call this before solve_optimization when planning to use a remote
-    backend, so problems can be fixed before spending quota, or when the
-    problem is large (many variables, wide integer ranges). On a local backend
-    solve_optimization can be called directly: an invalid document returns
-    status invalid_problem with the same errors and recommended_action.
-    Nothing is compiled or solved and no network requests are made.
-    solve_optimization reports the same warnings for the same backend, so
-    skipping this call never hides them; calling it first only saves the
-    solve.
+    Returns every error at once (each with a code, a path and a
+    recommended_action), advisory warnings, and an estimate of the compiled
+    variable count including slack bits. Call this before solve_optimization
+    when planning to use a remote backend, so problems can be fixed before
+    spending quota, or when the problem is large (many variables, wide
+    integer ranges). On a local backend solve_optimization can be called
+    directly: an invalid document returns status invalid_problem with the
+    same errors and recommended_action. Nothing is compiled or solved and no
+    network requests are made. solve_optimization reports the same warnings
+    for the same backend, so skipping this call never hides them; calling it
+    first only saves the solve.
 
     A document that does not fit the schema — a field the schema does not
     declare (never ignored), a missing required field, a value of the wrong
     type — comes back as valid: false with every such error at once, coded
     UNKNOWN_FIELD, MISSING_FIELD or INVALID_FIELD_VALUE and naming its path.
-    Semantic errors are reported once the document fits the schema. Check the
-    schema (get_optimization_capabilities with include_schema: true returns
-    it as problem_json_schema) before inventing a field.
-
-    Cardinality constraints are checked in their own terms: an error or
-    warning about one names its path under cardinality_constraints (for
-    example cardinality_constraints[0].variables[2]). In a document of
-    version "1.2" or later, a hard linear constraint that is an at-most-one
-    (two or more distinct binary variables, every coefficient 1, operator
-    "<=", rhs 1) gets the advisory warning CARDINALITY_FORM_AVAILABLE on a
-    bqm backend: declared in cardinality_constraints it would need no slack
-    variable.
-
-    A "version": "1.3" document with templates (index_sets, parameters,
-    variable_families, *_templates) is expanded first and the expanded
-    problem is what gets checked and estimated. An error in a template, or
-    in an entry it generated, names the template's own path (for example
-    constraint_templates[0].terms[1].variable), the latter with the
-    generating template in its message; expansion warnings come first.
+    Semantic errors are reported once the document fits the schema. A
+    "version": "1.3" document with templates is expanded first and the
+    expanded problem is what gets checked and estimated; an error in a
+    template, or in an entry it generated, names the template's own path
+    (for example constraint_templates[0].terms[1].variable).
 
     The estimate follows the model type the chosen backend compiles to. On a
     bqm backend it counts the slack bits of every inequality constraint plus
     the binary-encoding bits of every integer variable, so a wider
     lower_bound..upper_bound range costs more compiled variables; a hard
     cardinality constraint with operator "<=" and rhs 1 (at most one) is a
-    pairwise penalty there and has no slack bits. On a cqm backend integer
-    variables are native and no encoding bits are counted.
+    pairwise penalty there and has no slack bits, and in a document of
+    version "1.2" or later a hard linear at-most-one gets the advisory
+    warning CARDINALITY_FORM_AVAILABLE. On a cqm backend integer variables
+    are native and no encoding bits are counted.
     """
     parsed = await anyio.to_thread.run_sync(
         _parse, "validate_optimization_problem", problem
@@ -270,7 +277,9 @@ async def validate_optimization_problem(
 
 
 @mcp.tool()
-async def recommend_backend(problem: ProblemArgument) -> BackendRecommendationResult:
+async def recommend_backend(
+    problem: ProblemDocumentArgument,
+) -> BackendRecommendationResult:
     """Rank the solver backends of this server for a given problem, without solving it.
 
     Advisory only: solve_optimization always uses problem.solver.backend exactly as
@@ -279,32 +288,28 @@ async def recommend_backend(problem: ProblemArgument) -> BackendRecommendationRe
     the model type it would compile to, deterministic reason codes, blocking errors,
     and the same warnings validate_optimization_problem would give for that backend.
     Based only on the problem structure, backend capabilities and server policy —
-    no cost estimation, no network requests, no quota consumed.
+    no cost estimation, no network requests, no quota consumed. The entries are
+    ordered best first, so the first usable entry is the default choice when the
+    user named no backend.
 
-    A problem with integer variables adds reason codes: R_INTEGER_NATIVE when the
-    backend compiles to cqm and takes integers as they are, R_INTEGER_ENCODED when
-    it compiles to bqm and must binary-encode them, and R_INTEGER_BLOWUP when that
-    encoding also raises an INTEGER_QUADRATIC_BLOWUP warning — a backend carrying
-    that code is ranked after the ones without it.
+    Reason codes: R_INTEGER_NATIVE when the backend compiles to cqm and takes
+    integer variables as they are, R_INTEGER_ENCODED when it compiles to bqm and
+    must binary-encode them, and R_INTEGER_BLOWUP when that encoding also raises
+    an INTEGER_QUADRATIC_BLOWUP warning (ranked after the ones without it). Among
+    backends of the same kind, R_DENSE_STRENGTH marks one that declares it reaches
+    the same energy as its peers in a fraction of the time on large dense
+    unconstrained models, when this problem is one (ranked ahead of its
+    neighbours), and R_PENALTY_WEAKNESS one that declares a lower hit rate on
+    models whose hard constraints compile to penalties, when this problem has an
+    effective hard constraint (ranked behind them). Both are bqm-path shapes, so a
+    backend that compiles to cqm is never matched, and neither changes which
+    backends are usable.
 
-    The entries are ordered best first, so the first usable entry is the default
-    choice when the user named no backend. Among backends of the same kind, two
-    reason codes come from a backend's declared, measured structural preference:
-    R_DENSE_STRENGTH when it declares that it reaches the same energy as its
-    peers in a fraction of the time on large dense unconstrained models and this
-    problem is one, R_PENALTY_WEAKNESS when it declares a lower hit rate on
-    models whose hard constraints compile to penalties and this problem has an
-    effective hard constraint. Both shapes are bqm-path shapes, so a backend that
-    compiles to cqm is never matched. A backend carrying the first is ranked
-    ahead of its neighbours, one carrying the second behind them; neither changes
-    which backends are usable.
-
-    A document that does not fit the schema (a field the schema does not
-    declare, a missing required field, a value of the wrong type) comes back
-    as valid: false with every such error at once, coded UNKNOWN_FIELD,
-    MISSING_FIELD or INVALID_FIELD_VALUE, and no ranking. A "version": "1.3"
-    document with templates is expanded first and ranked as the expanded
-    problem; an error in a template names the template's own path.
+    A document that does not fit the schema comes back as valid: false with every
+    such error at once (UNKNOWN_FIELD, MISSING_FIELD or INVALID_FIELD_VALUE) and
+    no ranking. A "version": "1.3" document with templates is expanded first and
+    ranked as the expanded problem; an error in a template names the template's
+    own path.
     """
     parsed = await anyio.to_thread.run_sync(_parse, "recommend_backend", problem)
     if not isinstance(parsed, OptimizationProblem):
@@ -326,46 +331,38 @@ async def solve_optimization(
     expressible as yes/no or bounded-count decisions with a linear or quadratic
     score and linear rules, even when the user never says "optimization".
 
-    Call this only after translating the user's request into explicit binary or
-    bounded-integer variables, an objective (linear/quadratic, minimize or
-    maximize), and hard or soft linear or cardinality constraints. Do not pass
-    natural-language requirements.
+    Call this only after translating the user's request into a problem
+    document: explicit binary or bounded-integer variables, an objective
+    (linear/quadratic, minimize or maximize), and hard or soft linear or
+    cardinality constraints. Do not pass natural-language requirements. The
+    problem parameter's schema gives one line per field; the
+    annealbridge://schema resource, or get_optimization_capabilities with
+    include_schema: true, has every field's full description.
 
-    A rule that exactly, at most or at least k of a set of binary variables are
+    The rules a first document most often breaks: an integer variable needs
+    "type": "integer", both lower_bound and upper_bound, and "version": "1.1"
+    or later (a bqm backend encodes it in binary, so the compiled size grows
+    with the range of the bounds; a cqm backend takes it natively). A rule
+    that exactly, at most or at least k of a set of binary variables are
     chosen is written in cardinality_constraints (the counted "variables",
-    "operator" and "rhs" k), which needs "version": "1.2" or later; a hard
-    at-most-one written there compiles on a bqm backend without a slack
-    variable. Each one is evaluated in constraint_evaluations under its own
-    id, after the linear constraints, with actual_value the number of chosen
-    variables.
+    "operator" and "rhs" k), which needs "version": "1.2" or later. A large,
+    regular problem (every city at every position, every person on every
+    shift) can be written once with templates, which need "version": "1.3";
+    they are expanded first, so solutions and constraint_evaluations use the
+    generated names (x[a,0], city_once[a]) and an error names the template's
+    own path. Inequality constraints (<=, >=) require integer coefficients
+    and right-hand sides. Soft constraint weights are in objective units.
+    Leave solver.penalty_multiplier at its default unless a previous result
+    was infeasible on a remote backend; hard constraint penalties are managed
+    by the server.
 
-    An integer variable is declared with "type": "integer" plus integer
-    lower_bound and upper_bound (both required), and the problem must then carry
-    "version": "1.1" or later at its top level. A backend that compiles to bqm
-    encodes each integer in binary, so the compiled size grows with the range
-    of the bounds; a backend that compiles to cqm takes integers natively.
-    Integer values come back as ints inside their declared bounds.
-
-    A large, regular problem (every city at every position, every person on
-    every shift) can be written once with templates: index_sets, parameters,
-    variable_families and the *_templates fields, which need "version":
-    "1.3" ("1.3" accepts every "1.2" document too). They are expanded before
-    anything else: an error names the template's own path, solutions and
-    constraint_evaluations use the generated names (x[a,0], city_once[a]),
-    and a generated variable that no term or constraint uses is left out,
-    with a warning.
-
-    Inequality constraints (<=, >=) require integer coefficients and right-hand
-    sides. Soft constraint weights are in objective units.
-
-    Leave solver.penalty_multiplier at its default unless a previous result was
-    infeasible on a remote backend; hard constraint penalties are managed by the
-    server. Call validate_optimization_problem first when planning to use a
-    remote backend or when the problem is large; on a local backend an invalid
-    document comes back as status invalid_problem with the same errors and
-    recommended_action, so solving directly spends nothing. Use
-    get_optimization_capabilities when you need the backend list or the full
-    schema. Use recommend_backend to compare backends; the choice remains yours.
+    Call validate_optimization_problem first when planning to use a remote
+    backend or when the problem is large; on a local backend an invalid
+    document comes back as status invalid_problem with every error at once
+    (code, path and recommended_action; UNKNOWN_FIELD for a field the schema
+    does not declare, which is never ignored), so solving directly spends
+    nothing. Use recommend_backend to compare backends; the choice remains
+    yours and is written into problem.solver.backend.
 
     Returns ranked feasible solutions with per-constraint evaluations, or a
     structured error with a recommended_action. When the status is infeasible,
@@ -373,15 +370,10 @@ async def solve_optimization(
     the share of candidates each hard constraint rejected, so the answer can
     name the binding requirement instead of only reporting failure. Whatever
     the status, the result's warnings are the same advisory warnings
-    validate_optimization_problem gives for this backend (an ignored seed or
-    parameter, a wide integer range, a negligible soft weight, ...) followed
-    by any raised during the run; read them before trusting a weaker answer
-    than expected. A document that does not fit the schema (a field the
-    schema does not declare, never ignored; a missing required field; a value
-    of the wrong type) comes back as status invalid_problem with every such
-    error at once, coded UNKNOWN_FIELD, MISSING_FIELD or INVALID_FIELD_VALUE
-    and naming its path; semantic errors follow once it fits. If the user did
-    not name a backend, say in the answer which backend ran and why.
+    validate_optimization_problem gives for this backend followed by any
+    raised during the run; read them before trusting a weaker answer than
+    expected. If the user did not name a backend, say in the answer which
+    backend ran and why.
     """
     started = time.perf_counter()
     # Parsed on a worker thread of its own, before the state is touched, so

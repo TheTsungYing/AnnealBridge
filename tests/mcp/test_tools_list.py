@@ -1,5 +1,7 @@
 """tools/list over the in-memory MCP client (Phase 2 §26, 3a §26.4)."""
 
+import json
+
 import pytest
 from mcp import Client
 
@@ -144,3 +146,55 @@ async def test_solve_docstring_points_at_recommend_backend():
     assert "recommend_backend" in solve.description
     recommend = next(tool for tool in tools if tool.name == "recommend_backend")
     assert "Advisory only" in recommend.description
+
+
+# What a host receives before the first call: every tool definition in
+# tools/list plus the instructions from initialize. Most hosts place the
+# descriptions and input schemas in the model's context for the whole
+# session, so this is a cost every conversation pays. Measured at about
+# 71,000 characters when the budget was set (0.5.0 published 168,000, the
+# problem schema three times over); the ceiling leaves room for a few new
+# fields, not for a second copy of the schema.
+CONTEXT_BUDGET_CHARS = 75_000
+# validate / recommend point at the problem schema instead of repeating it.
+POINTER_SCHEMA_BUDGET_CHARS = 1_000
+
+
+def _wire_chars(tool) -> int:
+    """Characters of one tool definition as tools/list serializes it."""
+    wire = tool.model_dump(mode="json", by_alias=True, exclude_none=True)
+    return len(json.dumps(wire, ensure_ascii=False))
+
+
+async def test_tools_list_and_instructions_stay_within_the_context_budget():
+    async with Client(mcp) as client:
+        tools = (await client.list_tools()).tools
+        instructions = client.instructions
+
+    sizes = {tool.name: _wire_chars(tool) for tool in tools}
+    total = sum(sizes.values()) + len(instructions)
+
+    assert total <= CONTEXT_BUDGET_CHARS, (
+        f"tools/list + instructions is {total} characters "
+        f"(budget {CONTEXT_BUDGET_CHARS}): {sizes}, instructions "
+        f"{len(instructions)}. Shorten what was added - the first sentence of "
+        "a field description is what tools/list publishes - or raise the "
+        "budget deliberately and update the context cost in docs/mcp.md."
+    )
+
+
+@pytest.mark.parametrize(
+    "tool_name", ["validate_optimization_problem", "recommend_backend"]
+)
+async def test_only_solve_publishes_the_problem_schema(tool_name):
+    tools = await _list_tools()
+    tool = next(tool for tool in tools if tool.name == tool_name)
+
+    size = len(json.dumps(tool.input_schema, ensure_ascii=False))
+    assert size <= POINTER_SCHEMA_BUDGET_CHARS, size
+
+
+async def test_descriptions_carry_no_source_indentation():
+    for tool in await _list_tools():
+        assert "\n    " not in tool.description, tool.name
+        assert tool.description == tool.description.strip(), tool.name

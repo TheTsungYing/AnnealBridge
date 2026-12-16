@@ -278,6 +278,9 @@ async def test_supports_interrupt_is_described_in_the_output_schema():
     schema = tools["get_optimization_capabilities"].output_schema
     backend_schema = schema["$defs"]["BackendCapability"]["properties"]
     assert backend_schema["supports_interrupt"]["type"] == "boolean"
-    assert "WALL_CLOCK_LIMIT_UNSUPPORTED" in (
+    # tools/list publishes the first sentence of each description; the rest
+    # (the WALL_CLOCK_LIMIT_UNSUPPORTED warning) is guarded on the model, in
+    # tests/unit/test_capabilities_view.py.
+    assert "wall_clock_limit_seconds" in (
         backend_schema["supports_interrupt"]["description"]
     )

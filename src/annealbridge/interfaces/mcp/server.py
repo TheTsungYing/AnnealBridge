@@ -8,10 +8,12 @@ the first tool call (or an explicit ``build_service``) needs it.
 """
 
 import argparse
+import inspect
 import json
 import logging
 import sys
 from collections.abc import Sequence
+from typing import TYPE_CHECKING
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -29,7 +31,16 @@ from annealbridge.interfaces.composition import (  # noqa: F401  (re-exports bui
     build_state_from_policy,
     exit_on_settings_error,
 )
+from annealbridge.interfaces.mcp.tool_surface import (
+    published_input_schema,
+    published_output_schema,
+)
 from annealbridge.version import package_version
+
+if TYPE_CHECKING:
+    # Annotation only: nothing at run time depends on where the SDK keeps
+    # its wire types.
+    from mcp_types import Tool as MCPTool
 
 # The smallest complete problem, shown to the host at initialize so an agent
 # learns the document shape before its first call instead of from its first
@@ -98,12 +109,8 @@ dropped.
 When to call each tool:
 - get_optimization_capabilities - when you need to know which backends are
   available and enabled and which limits apply, or the accepted schema
-  versions (schema_versions: "1.0", "1.1", "1.2" and "1.3", each accepting
-  everything the one before it does). The full problem JSON schema
-  (problem_json_schema) is only included when you pass include_schema:
-  true; ask for it when the document needs more than the example below
-  shows. For a small binary problem on a local backend the example already
-  shows the whole document shape.
+  versions. For a small binary problem on a local backend the example below
+  already shows the whole document shape.
 - validate_optimization_problem - before solving on a remote backend, or
   when the problem is large (many variables, wide integer ranges): it
   returns every semantic error at once, each with a recommended_action,
@@ -119,13 +126,19 @@ When to call each tool:
 Local backends are free and make no network request; remote ones spend
 vendor quota and need credentials, which is why they get the extra call.
 
+Where the document format is written down: the problem parameter of
+solve_optimization publishes the problem JSON schema with one line per
+field, and validate_optimization_problem and recommend_backend take that
+same document. The annealbridge://schema resource is the same schema with
+every field's full description (get_optimization_capabilities returns it
+too, as problem_json_schema, when you pass include_schema: true); read it
+when the document needs more than the example below shows.
 Three prompts (pick_subset, assign, schedule_shifts) walk through turning a
 request of one of those shapes into a document, each ending in a complete
 example.
 The resources under annealbridge://examples/ (knapsack, integer_knapsack,
 assignment, tsp, shift_scheduling, exam_timetabling, tsp_template) are
-complete example documents, and annealbridge://schema is the full problem
-JSON schema.
+complete example documents.
 
 Choosing solver.backend:
 - If the user named a backend, use it; it is never substituted.
@@ -140,12 +153,11 @@ Choosing solver.backend:
   say in the answer which backend ran and why.
 
 Rules a first document most often breaks:
-- Only the fields the problem JSON schema declares exist
-  (get_optimization_capabilities with include_schema: true returns it as
-  problem_json_schema). A field the schema does not declare (at any level)
-  is rejected as UNKNOWN_FIELD naming its path, in an invalid_problem
-  (valid: false) result like any other error; it is never ignored, so an
-  invented field can never silently change the problem.
+- Only the fields the problem JSON schema declares exist. A field the schema
+  does not declare (at any level) is rejected as UNKNOWN_FIELD naming its
+  path, in an invalid_problem (valid: false) result like any other error;
+  it is never ignored, so an invented field can never silently change the
+  problem.
 - An integer variable needs "type": "integer" with both lower_bound and
   upper_bound.
 - Schema version: "version": "1.0" covers binary variables and linear
@@ -153,8 +165,7 @@ Rules a first document most often breaks:
   cardinality_constraints entry needs "version": "1.2" or later, and a
   document that uses index_sets, parameters, variable_families or any
   *_templates field needs "version": "1.3". Each version accepts everything
-  the ones before it may contain, with the same meaning, so "1.3" accepts
-  every "1.2" document.
+  the ones before it may contain, with the same meaning.
 - A rule that exactly, at most or at least k of a set of binary variables
   are chosen (each exam in exactly one slot, at most one of two clashing
   picks, at least two of these) belongs in cardinality_constraints, not in
@@ -207,7 +218,36 @@ def _package_version() -> str:
     return package_version()
 
 
-mcp = MCPServer(
+class AnnealBridgeServer(MCPServer):
+    """``MCPServer`` with this server's rules for what a host is shown.
+
+    ``tools/list`` is answered through :meth:`list_tools`, a public method of
+    the SDK, so overriding it is the one place where the published schemas
+    can differ from the ones the SDK derives — without touching the argument
+    models the SDK validates a call against or the models it validates a
+    result against. See ``tool_surface`` for what the transform does and why.
+    """
+
+    async def list_tools(self) -> "list[MCPTool]":
+        """The registered tools, their schemas in the compact published form."""
+        return [
+            tool.model_copy(
+                update={
+                    # A docstring keeps the indentation of its source lines.
+                    "description": inspect.cleandoc(tool.description or ""),
+                    "input_schema": published_input_schema(tool.input_schema),
+                    "output_schema": (
+                        None
+                        if tool.output_schema is None
+                        else published_output_schema(tool.output_schema)
+                    ),
+                }
+            )
+            for tool in await super().list_tools()
+        ]
+
+
+mcp = AnnealBridgeServer(
     "AnnealBridge",
     instructions=SERVER_INSTRUCTIONS,
     version=_package_version(),
