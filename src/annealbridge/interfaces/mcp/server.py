@@ -85,8 +85,9 @@ EXAMPLE_PROBLEM: dict = {
 # is for, when each tool is worth a call — a local backend can be solved
 # directly, a remote one or a large problem is validated first — how to turn
 # a recommendation into the one backend the request carries, including when
-# to put that choice to the user instead of deciding alone, the rules a
-# first document most often breaks, how a large regular problem is written
+# to put that choice to the user instead of deciding alone, how to read an
+# "infeasible" result without overstating it, the rules a first document
+# most often breaks, how a large regular problem is written
 # as schema 1.3 templates, and one complete example. Like every
 # recommended_action it names no configuration values and no limits — those
 # come from get_optimization_capabilities, and the reason codes it points at
@@ -156,6 +157,18 @@ Choosing solver.backend:
   an answer without being consulted, present the top entries with one-line
   reasons and ask which to run. Otherwise run the first usable entry and
   say in the answer which backend ran and why.
+
+Reading an "infeasible" result:
+- status "infeasible" alone does not mean the problem has no solution. Read
+  infeasibility_proven first. Only when it is true (an exhaustive backend
+  enumerated every assignment and none was feasible) may you tell the user
+  that no solution exists.
+- When it is false, a heuristic or remote backend found no feasible solution
+  this time, which proves nothing: say exactly that, never "there is no
+  solution", and offer a next step - an exhaustive backend if
+  recommend_backend lists one as usable (it settles the question), another
+  backend or more reads, or relaxing the requirement that infeasibility
+  shows was rejected most often.
 
 Rules a first document most often breaks:
 - Only the fields the problem JSON schema declares exist. A field the schema

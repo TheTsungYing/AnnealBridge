@@ -366,6 +366,9 @@ async def solve_optimization(
 
     Returns ranked feasible solutions with per-constraint evaluations, or a
     structured error with a recommended_action. When the status is infeasible,
+    read infeasibility_proven first: unless it is true (an exhaustive backend
+    enumerated every assignment), no feasible solution was found this time,
+    which does not mean none exists, and the answer must not say so. Then
     read infeasibility for the candidate that came closest to feasibility and
     the share of candidates each hard constraint rejected, so the answer can
     name the binding requirement instead of only reporting failure. Whatever

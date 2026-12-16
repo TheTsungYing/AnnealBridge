@@ -53,6 +53,30 @@ async def test_instructions_reach_the_client():
     assert "annealbridge://schema" in instructions
 
 
+async def test_instructions_say_how_to_read_an_infeasible_result():
+    """A heuristic backend's "infeasible" is "not found", not "none exists".
+
+    The field that tells the two apart has always been in the result; the
+    instructions and the solve description are what make an agent read it
+    before telling the user there is no solution.
+    """
+    async with Client(mcp) as client:
+        instructions = client.instructions
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
+
+    section = instructions.split('Reading an "infeasible" result:')[1].split(
+        "Rules a first document"
+    )[0]
+    assert "infeasibility_proven" in section
+    assert "exhaustive backend" in section
+    assert 'never "there is no\n  solution"' in section
+    assert "recommend_backend" in section
+    assert "infeasibility_proven" in tools["solve_optimization"].description
+    # The field the rule points at is in the result schema an agent is shown.
+    properties = tools["solve_optimization"].output_schema["properties"]
+    assert properties["infeasibility_proven"]["type"] == "boolean"
+
+
 async def test_version_is_the_installed_distribution_version():
     async with Client(mcp) as client:
         info = client.server_info
