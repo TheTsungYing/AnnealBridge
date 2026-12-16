@@ -357,8 +357,7 @@ problem?** It must, and it does.
 ```python
 import json
 
-from annealbridge.models import OptimizationProblem
-from annealbridge.orchestration import OptimizationService
+from annealbridge import OptimizationProblem, OptimizationService
 
 with open("examples/knapsack.json", encoding="utf-8") as f:
     problem = OptimizationProblem.model_validate(json.load(f))
@@ -384,8 +383,13 @@ except SolveCancelled:
 A cancelled solve returns no partial result; for a partial result on a
 deadline, set `solver.wall_clock_limit_seconds` instead (see
 [Stopping a solve early](#stopping-a-solve-early)). `CancelToken` and
-`SolveCancelled` are exported from `annealbridge.orchestration`; the top-level
-`annealbridge` package exports nothing.
+`SolveCancelled` are exported from `annealbridge.orchestration` and from the
+top-level `annealbridge` package. The top level re-exports the common names
+(`OptimizationProblem`, `OptimizationService`, `ExecutionPolicy`,
+`CancelToken`, `SolveCancelled`, `Solution`, `SolveResult`, `SolveError`,
+`ProblemValidationResult`, `BackendRecommendationResult` and `__version__`;
+the list is `annealbridge.__all__`), each loaded on first access:
+`import annealbridge` by itself loads none of its submodules.
 
 (`examples/knapsack.json` is a repository checkout path; an installed
 package has no such directory for the CLI to read. Any problem JSON saved

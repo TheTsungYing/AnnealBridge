@@ -33,8 +33,7 @@ pip install annealbridge
 一個 0/1 背包問題：四個物品、容量 10、價值最大化。不需要任何檔案。
 
 ```python
-from annealbridge.models import OptimizationProblem
-from annealbridge.orchestration import OptimizationService
+from annealbridge import OptimizationProblem, OptimizationService
 
 problem = OptimizationProblem.model_validate({
     "version": "1.0",

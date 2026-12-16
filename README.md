@@ -37,8 +37,7 @@ pip install annealbridge
 A 0/1 knapsack: four items, capacity 10, maximize value. No file needed.
 
 ```python
-from annealbridge.models import OptimizationProblem
-from annealbridge.orchestration import OptimizationService
+from annealbridge import OptimizationProblem, OptimizationService
 
 problem = OptimizationProblem.model_validate({
     "version": "1.0",
