@@ -235,6 +235,13 @@ MCP server creates a token per `solve_optimization` call and cancels it when
 the client cancels the request (see [MCP](mcp.md#cancellation)); the CLI
 passes none.
 
+Passing something that is not an `OptimizationProblem` (a `dict`, say) to
+`OptimizationService.validate`, `recommend` or `solve`, or to
+`validate_problem`, `validate_problem_full` or `expand_problem`, raises
+`TypeError` before any work starts. Like `TemplatesNotExpandedError` below,
+it is a programming error rather than a domain failure; the message names the
+type received and points to `OptimizationProblem.model_validate`.
+
 ### Templates are expanded first
 
 A version `1.3` document may describe its model with index sets, parameters,
@@ -246,9 +253,9 @@ works on that. `OptimizationService` expands in `validate`, `recommend` and
 `solve` through one helper, so the three never disagree;
 `orchestration.routing.recommend` expands on its own when called directly,
 and `validate_problem` and `validate_problem_full` expand internally. The
-expander never raises: every problem with the document is a `SolveError`
-whose path points into the template, and a failed expansion yields no
-problem at all, never a partial one.
+expander never raises for an `OptimizationProblem`: every problem with the
+document is a `SolveError` whose path points into the template, and a failed
+expansion yields no problem at all, never a partial one.
 
 A problem that still carries templates must never reach a stage that would
 silently ignore them — an ignored constraint template would let an

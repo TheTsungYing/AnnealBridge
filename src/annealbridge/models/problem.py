@@ -509,3 +509,22 @@ class OptimizationProblem(InputModel):
             *self.constraints,
             *(constraint.lowered() for constraint in self.cardinality_constraints),
         ]
+
+
+def require_problem(problem: object, caller: str) -> None:
+    """Raise ``TypeError`` unless ``problem`` is an :class:`OptimizationProblem`.
+
+    Passing anything else (typically the raw ``dict`` a document was parsed
+    into) is a programming error in the caller, not a domain failure, so it
+    is raised rather than reported as a validation error. Every public entry
+    point that accepts a problem calls this before doing anything else, so
+    a wrong type fails at once with a message naming ``caller``, the type
+    received and the fix, instead of an ``AttributeError`` from deep inside.
+    Subclasses and instances built with ``model_construct`` pass.
+    """
+    if not isinstance(problem, OptimizationProblem):
+        raise TypeError(
+            f"{caller} expects an OptimizationProblem, got "
+            f"{type(problem).__name__}; build one with "
+            "OptimizationProblem.model_validate(data)"
+        )

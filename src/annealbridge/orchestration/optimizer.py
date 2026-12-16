@@ -42,6 +42,7 @@ from annealbridge.models import (
     SolveStatus,
     catalog_error,
 )
+from annealbridge.models.problem import require_problem
 from annealbridge.orchestration.candidates import process_candidates
 from annealbridge.orchestration.limits import (
     compiled_variable_limit_error,
@@ -421,7 +422,11 @@ class OptimizationService:
         in its expanded form, every path mapped back to the templates; a
         server already expanding as many as it allows answers
         CONCURRENCY_LIMIT instead (spec §14.8-§14.9).
+
+        Raises TypeError when ``problem`` is not an OptimizationProblem (a
+        programming error, see :func:`~annealbridge.models.problem.require_problem`).
         """
+        require_problem(problem, "OptimizationService.validate()")
         backend_name = problem.solver.backend
         with self._template_gate(problem) as admitted:
             if not admitted:
@@ -454,7 +459,11 @@ class OptimizationService:
         solved, no network is touched and no concurrency slot is taken; a
         problem with templates takes an expansion slot while routing expands
         and validates it (spec §14.9).
+
+        Raises TypeError when ``problem`` is not an OptimizationProblem (a
+        programming error, see :func:`~annealbridge.models.problem.require_problem`).
         """
+        require_problem(problem, "OptimizationService.recommend()")
         with self._template_gate(problem) as admitted:
             if not admitted:
                 return BackendRecommendationResult(
@@ -499,7 +508,8 @@ class OptimizationService:
         ``cancel``, when given, is polled at the same checkpoints; once it
         is cancelled the solve stops and raises
         :class:`~annealbridge.exceptions.SolveCancelled` instead of
-        returning -- the one exception this method raises by design. Every
+        returning -- the one exception this method raises by design for a
+        well-typed call. Every
         thread the solve started has returned and its concurrency slot has
         been released by then. A request that fails before the attempts
         begin (validation, an unavailable backend, a full server) returns
@@ -513,7 +523,12 @@ class OptimizationService:
         ``resource_limit_exceeded`` with CONCURRENCY_LIMIT. Everything after
         the expansion runs on the expanded problem, so solutions and
         constraint evaluations carry the generated names.
+
+        Raises TypeError when ``problem`` is not an OptimizationProblem: that
+        is a programming error in the caller, not a domain result, and it is
+        raised before any work starts (no clock read, no slot taken).
         """
+        require_problem(problem, "OptimizationService.solve()")
         started = self._clock()
         limit = problem.solver.wall_clock_limit_seconds
         interrupt = (

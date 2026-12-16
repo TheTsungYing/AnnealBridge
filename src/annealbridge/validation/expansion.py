@@ -48,6 +48,7 @@ from annealbridge.models import (
     SolveError,
     Variable,
 )
+from annealbridge.models.problem import require_problem
 from annealbridge.validation.issues import (
     INTEGER_BOUND_LIMIT,
     _check_variable_bounds,
@@ -522,12 +523,16 @@ def expand_problem(
     *,
     max_template_bindings: int = DEFAULT_MAX_TEMPLATE_BINDINGS,
 ) -> ExpandedProblem:
-    """Expand ``problem``'s templates; never raises (spec §14.8).
+    """Expand ``problem``'s templates; never raises for a domain error (spec §14.8).
 
     ``max_template_bindings`` is the ceiling on both U and W (spec §14.9);
     the service passes its policy's value, a library caller gets the
     default. A problem without template fields is returned untouched.
+
+    Raises TypeError when ``problem`` is not an OptimizationProblem (a
+    programming error, see :func:`~annealbridge.models.problem.require_problem`).
     """
+    require_problem(problem, "expand_problem()")
     if not problem.has_templates():
         return ExpandedProblem(source=problem, problem=problem)
     return _Expander(problem, max_template_bindings).run()

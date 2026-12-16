@@ -45,6 +45,7 @@ from annealbridge.models import (
     SolverPreferences,
     Variable,
 )
+from annealbridge.models.problem import require_problem
 from annealbridge.models.reflection import is_number_type, model_class, union_members
 from annealbridge.validation.estimates import (
     MAX_SUGGESTED_MULTIPLIER,
@@ -274,7 +275,11 @@ def validate_problem(
     problem only the errors come back, never the expanded problem: to
     compile or solve it, expand it with :func:`expand_problem` and hand on
     its ``problem``.
+
+    Raises TypeError when ``problem`` is not an OptimizationProblem (a
+    programming error, see :func:`~annealbridge.models.problem.require_problem`).
     """
+    require_problem(problem, "validate_problem()")
     if not problem.has_templates():
         errors, _ = _collect(problem)
         return errors
@@ -372,7 +377,11 @@ def validate_problem_full(
     A problem with schema 1.3 templates is expanded first, under the
     ceiling ``max_template_bindings``, and validated through
     :func:`validate_expanded` (schema 1.3 spec §14.8).
+
+    Raises TypeError when ``problem`` is not an OptimizationProblem (a
+    programming error, see :func:`~annealbridge.models.problem.require_problem`).
     """
+    require_problem(problem, "validate_problem_full()")
     if problem.has_templates():
         return validate_expanded(
             expand_problem(problem, max_template_bindings=max_template_bindings),
