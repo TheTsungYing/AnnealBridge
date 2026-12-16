@@ -138,8 +138,12 @@ async def test_solve_input_schema_is_structurally_the_bare_annotation():
         "$ref": "#/$defs/OptimizationProblem"
     }
     assert solve.input_schema["required"] == ["problem"]
+    expected = _structure(bare)
+    # The one structural addition: the tool itself takes no other argument
+    # (tests/mcp/test_tool_arguments.py).
+    expected["additionalProperties"] = False
     assert json.dumps(_structure(solve.input_schema), sort_keys=True) == json.dumps(
-        _structure(bare), sort_keys=True
+        expected, sort_keys=True
     )
     for name, definition in solve.input_schema["$defs"].items():
         assert definition["additionalProperties"] is False, name
@@ -162,9 +166,10 @@ async def test_published_descriptions_are_the_first_sentences_of_the_models():
                 assert original.startswith(text), (name, which, path)
                 shortened += len(text) < len(original)
             # Everything else is exactly what the SDK derived.
-            assert _structure(getattr(tool, which)) == _structure(
-                getattr(derived[name], which)
-            ), (name, which)
+            expected = _structure(getattr(derived[name], which))
+            if which == "input_schema":
+                expected["additionalProperties"] = False
+            assert _structure(getattr(tool, which)) == expected, (name, which)
     assert shortened > 50
 
 
@@ -178,6 +183,7 @@ async def test_validate_and_recommend_point_at_the_schema_instead_of_repeating_i
 
     assert "$defs" not in schema
     assert schema["required"] == ["problem"]
+    assert schema["additionalProperties"] is False
     problem = schema["properties"]["problem"]
     assert set(problem) == {"type", "description"}
     assert problem["type"] == "object"

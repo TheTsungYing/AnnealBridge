@@ -13,7 +13,7 @@ import json
 import logging
 import sys
 from collections.abc import Sequence
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from mcp.server import MCPServer
 from mcp.server.mcpserver.exceptions import ToolError
@@ -34,12 +34,14 @@ from annealbridge.interfaces.composition import (  # noqa: F401  (re-exports bui
 from annealbridge.interfaces.mcp.tool_surface import (
     published_input_schema,
     published_output_schema,
+    unknown_argument_message,
 )
 from annealbridge.version import package_version
 
 if TYPE_CHECKING:
     # Annotation only: nothing at run time depends on where the SDK keeps
     # its wire types.
+    from mcp.server.mcpserver import Context
     from mcp_types import Tool as MCPTool
 
 # The smallest complete problem, shown to the host at initialize so an agent
@@ -125,6 +127,9 @@ When to call each tool:
   trusting an answer that looks weaker than expected.
 Local backends are free and make no network request; remote ones spend
 vendor quota and need credentials, which is why they get the extra call.
+A tool takes only the arguments it declares: any other is refused with an
+error naming it, never ignored. Solver settings such as the backend are part
+of the document (solver.backend), not tool arguments.
 
 Where the document format is written down: the problem parameter of
 solve_optimization publishes the problem JSON schema with one line per
@@ -226,7 +231,50 @@ class AnnealBridgeServer(MCPServer):
     can differ from the ones the SDK derives — without touching the argument
     models the SDK validates a call against or the models it validates a
     result against. See ``tool_surface`` for what the transform does and why.
+
+    ``tools/call`` reaches :meth:`call_tool`, equally public, where a call
+    carrying an argument its tool does not declare is refused before the SDK
+    sees it: the SDK's argument models would drop the argument silently and
+    run the tool as if it had never been sent.
     """
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        # Tool name -> the argument names it declares, filled on first use
+        # (the tools register at import time, after this object is built).
+        self._declared_arguments: dict[str, frozenset[str]] = {}
+
+    async def call_tool(
+        self,
+        name: str,
+        arguments: dict[str, Any],
+        context: "Context[Any, Any] | None" = None,
+    ) -> Any:
+        """Call a tool, refusing any argument the tool does not declare.
+
+        Raises :class:`ToolError` naming the undeclared arguments, which the
+        SDK returns to the host as an ``isError`` result and logs at INFO
+        without a traceback. Everything else, an unknown tool name included,
+        is the SDK's own behaviour.
+        """
+        declared = await self._arguments_of(name)
+        if declared is not None:
+            unknown = arguments.keys() - declared
+            if unknown:
+                raise ToolError(
+                    f"Error executing tool {name}: "
+                    + unknown_argument_message(name, unknown, declared)
+                )
+        return await super().call_tool(name, arguments, context)
+
+    async def _arguments_of(self, name: str) -> frozenset[str] | None:
+        """The argument names tool ``name`` declares, or None for no such tool."""
+        if name not in self._declared_arguments:
+            self._declared_arguments = {
+                tool.name: frozenset(tool.input_schema.get("properties", {}))
+                for tool in await super().list_tools()
+            }
+        return self._declared_arguments.get(name)
 
     async def list_tools(self) -> "list[MCPTool]":
         """The registered tools, their schemas in the compact published form."""

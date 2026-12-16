@@ -36,6 +36,10 @@ async def test_instructions_reach_the_client():
     assert '"version": "1.1"' in instructions
     assert "integer coefficients" in instructions
     assert "never ignored" in instructions
+    # The same holds one level up: a tool argument that is not declared is
+    # refused, and a solver setting belongs in the document.
+    assert "A tool takes only the arguments it declares" in instructions
+    assert "solver.backend" in instructions
     # How a recommendation becomes the one backend the request carries.
     assert "Choosing solver.backend" in instructions
     assert "R_DENSE_STRENGTH" in instructions
