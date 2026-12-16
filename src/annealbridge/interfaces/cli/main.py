@@ -6,6 +6,7 @@ No optimization logic lives here (spec §45).
 """
 
 import json
+import re
 import sys
 import time
 from collections.abc import Callable, Sequence
@@ -302,8 +303,52 @@ def _render_errors(items: Sequence["SolveError"], lines: list[str], title: str) 
             lines.append(f"    recommended action: {action}")
 
 
-def _render_human(problem: "OptimizationProblem", result: "SolveResult") -> str:
-    """Format a SolveResult as the human-readable report from spec §29."""
+def _natural_key(name: str) -> tuple[tuple[str | int, ...], str]:
+    """Sort key that orders variable names naturally.
+
+    The name is split into runs of ASCII digits and the text between them.
+    Digit runs compare by numeric value, so ``p0_s2`` sorts before
+    ``p0_s10``; text runs compare as strings, case-sensitively, exactly as
+    the plain ``sorted`` did. Names whose runs are equal (``x01`` and
+    ``x1``) fall back to the name itself, so the order is always the same.
+    """
+    parts = re.split(r"([0-9]+)", name)
+    return (
+        tuple(int(part) if index % 2 else part for index, part in enumerate(parts)),
+        name,
+    )
+
+
+def _variable_lines(variables: dict[str, int], nonzero: bool) -> list[str]:
+    """One ``  name = value`` line per variable, in natural name order.
+
+    With ``nonzero`` the variables whose value is 0 are left out and one
+    closing line counts them; without it every variable is listed.
+    """
+    lines: list[str] = []
+    hidden = 0
+    for name in sorted(variables, key=_natural_key):
+        value = variables[name]
+        if nonzero and value == 0:
+            hidden += 1
+            continue
+        lines.append(f"  {name} = {value}")
+    if hidden == 1:
+        lines.append("  (1 variable with value 0 not shown)")
+    elif hidden > 1:
+        lines.append(f"  ({hidden} variables with value 0 not shown)")
+    return lines
+
+
+def _render_human(
+    problem: "OptimizationProblem", result: "SolveResult", *, nonzero: bool = False
+) -> str:
+    """Format a SolveResult as the human-readable report from spec §29.
+
+    With ``nonzero`` the variable listings (the best solution's, and an
+    infeasible result's closest candidate) leave out the variables whose
+    value is 0 and say how many were left out.
+    """
     lines = [
         f"Problem:   {problem.name}",
         f"Backend:   {result.backend or '-'}",
@@ -329,8 +374,7 @@ def _render_human(problem: "OptimizationProblem", result: "SolveResult") -> str:
         # default report stays exactly as it was.
         if best.source != "solver":
             lines.append(f"  source:  {best.source} (post-processing)")
-        for name in sorted(best.variables):
-            lines.append(f"  {name} = {best.variables[name]}")
+        lines.extend(_variable_lines(best.variables, nonzero))
 
         hard = [e for e in best.constraint_evaluations if e.constraint_type == "hard"]
         soft = [e for e in best.constraint_evaluations if e.constraint_type == "soft"]
@@ -383,9 +427,9 @@ def _render_human(problem: "OptimizationProblem", result: "SolveResult") -> str:
                 "Closest candidate (hard violation total "
                 f"{_format_number(closest.hard_violation_total)}):"
             )
-            # Name-sorted, like the success block's variable listing.
-            for name in sorted(closest.variables):
-                lines.append(f"  {name} = {closest.variables[name]}")
+            # Listed by _variable_lines, like the success block's variables:
+            # natural name order, and only the non-zero ones with --nonzero.
+            lines.extend(_variable_lines(closest.variables, nonzero))
             lines.append("Hard constraint violation rates:")
             for rate in result.infeasibility.hard_violation_rates:
                 lines.append(
@@ -511,6 +555,16 @@ def solve(
     problem_file: ProblemFileArgument,
     backend: BackendOption = None,
     wall_clock_limit: WallClockLimitOption = None,
+    nonzero: Annotated[
+        bool,
+        typer.Option(
+            "--nonzero",
+            help=(
+                "List only the variables with a non-zero value in the report "
+                "(no effect with --json)"
+            ),
+        ),
+    ] = False,
     json_output: Annotated[
         bool, typer.Option("--json", help="Print the full SolveResult as JSON")
     ] = False,
@@ -525,7 +579,7 @@ def solve(
         wall_clock_limit,
         json_output,
         call=lambda service, problem: service.solve(problem),
-        render=_render_human,
+        render=lambda problem, result: _render_human(problem, result, nonzero=nonzero),
         failed=lambda result: result.status != "success",
         invalid=lambda errors: _problem_input().invalid_solve_result(errors, started),
     )

@@ -1,5 +1,6 @@
 """CLI tests for the spec §30 commands (capabilities, export-schema, solve errors)."""
 
+import itertools
 import json
 import re
 import time
@@ -10,7 +11,12 @@ from typer.testing import CliRunner
 
 import annealbridge.interfaces.capabilities as capabilities_module
 import annealbridge.interfaces.composition as composition_module
-from annealbridge.interfaces.cli.main import _render_human, app
+from annealbridge.interfaces.cli.main import (
+    _natural_key,
+    _render_human,
+    _variable_lines,
+    app,
+)
 from annealbridge.interfaces.composition import build_state_from_policy
 from annealbridge.interfaces.problem_input import (
     invalid_recommendation_result,
@@ -1404,3 +1410,303 @@ class TestRenderPostprocess:
 
         assert not any("post-processing" in line for line in lines)
         assert lines[lines.index(attempt) + 1] == "Infeasibility proven: no"
+
+
+class TestRenderVariables:
+    """CLI UX 2026-12: the report lists variables in natural name order, and
+    ``solve --nonzero`` leaves out the zero-valued ones with a count; the
+    ``--json`` output is untouched by either."""
+
+    # The timing fields a solve measures, which differ between two runs of
+    # the same problem: the result's own wall clock and each attempt's
+    # per-phase timings.
+    _TIMING_KEYS = frozenset(
+        {"elapsed_ms", "validate_ms", "compile_ms", "solve_ms", "postprocess_ms"}
+    )
+
+    @staticmethod
+    def _problem() -> OptimizationProblem:
+        return OptimizationProblem.model_validate_json(
+            (EXAMPLES_DIR / "knapsack.json").read_text(encoding="utf-8")
+        )
+
+    def _success(self, variables: dict[str, int], **kwargs) -> str:
+        result = SolveResult(
+            status="success",
+            backend="exact",
+            objective_direction="maximize",
+            solutions=[
+                Solution(
+                    rank=1,
+                    variables=variables,
+                    objective_value=3.0,
+                    soft_violation_score=0.0,
+                    ranking_score=3.0,
+                    energy=None,
+                    sample_count=1,
+                    hard_constraints_satisfied=True,
+                    constraint_evaluations=[],
+                )
+            ],
+            attempts=[],
+        )
+        return _render_human(self._problem(), result, **kwargs)
+
+    def _infeasible(self, variables: dict[str, int], **kwargs) -> str:
+        result = SolveResult(
+            status="infeasible",
+            backend="simulated_annealing",
+            objective_direction="maximize",
+            solutions=[],
+            attempts=[
+                SolveAttempt(
+                    attempt=1,
+                    penalty=62.0,
+                    samples_received=10,
+                    unique_samples=4,
+                    feasible_samples=0,
+                )
+            ],
+            infeasibility=InfeasibilityDiagnostics(
+                closest_candidate=ClosestCandidate(
+                    variables=variables,
+                    hard_violation_total=2.0,
+                    constraint_evaluations=[],
+                ),
+                hard_violation_rates=[
+                    HardViolationRate(
+                        constraint_id="budget",
+                        violated_candidates=6,
+                        candidates=8,
+                        violated_fraction=0.75,
+                    )
+                ],
+            ),
+            message="No feasible solution found",
+        )
+        return _render_human(self._problem(), result, **kwargs)
+
+    @staticmethod
+    def _success_listing(text: str) -> list[str]:
+        """The lines between the scores and the blank line before the
+        hard-constraint summary: the variable listing."""
+        lines = text.splitlines()
+        start = lines.index("  soft violation score:  0") + 1
+        end = lines.index("Hard constraints: 0 / 0 satisfied")
+        assert lines[end - 1] == ""
+        return lines[start : end - 1]
+
+    @staticmethod
+    def _closest_listing(text: str) -> list[str]:
+        lines = text.splitlines()
+        start = lines.index("Closest candidate (hard violation total 2):") + 1
+        end = lines.index("Hard constraint violation rates:")
+        return lines[start:end]
+
+    # --- natural order -------------------------------------------------
+
+    def test_digit_runs_compare_by_value(self):
+        text = self._success({"p0_s10": 0, "p0_s2": 1, "p0_s1": 0, "p1_s0": 1})
+
+        assert self._success_listing(text) == [
+            "  p0_s1 = 0",
+            "  p0_s2 = 1",
+            "  p0_s10 = 0",
+            "  p1_s0 = 1",
+        ]
+
+    def test_every_digit_run_compares_by_value(self):
+        text = self._success({"x10_2": 1, "x2_10": 1, "x2_9": 1, "x1_1": 1})
+
+        assert self._success_listing(text) == [
+            "  x1_1 = 1",
+            "  x2_9 = 1",
+            "  x2_10 = 1",
+            "  x10_2 = 1",
+        ]
+
+    def test_text_names_keep_the_case_sensitive_string_order(self):
+        text = self._success({"b": 1, "a": 1, "B": 1})
+
+        assert self._success_listing(text) == ["  B = 1", "  a = 1", "  b = 1"]
+
+    def test_equal_keys_are_ordered_by_name_whatever_the_input_order(self):
+        names = ("x01", "x1", "x001")
+        for order in itertools.permutations(names):
+            text = self._success({name: 1 for name in order})
+
+            assert self._success_listing(text) == [
+                "  x001 = 1",
+                "  x01 = 1",
+                "  x1 = 1",
+            ]
+
+    def test_natural_key_and_variable_lines_directly(self):
+        assert sorted(["p0_s10", "p0_s2"], key=_natural_key) == ["p0_s2", "p0_s10"]
+        assert _natural_key("x01") == (("x", 1, ""), "x01")
+        assert _variable_lines({"b": 0, "a": 2}, nonzero=False) == [
+            "  a = 2",
+            "  b = 0",
+        ]
+        assert _variable_lines({"b": 0, "a": 2}, nonzero=True) == [
+            "  a = 2",
+            "  (1 variable with value 0 not shown)",
+        ]
+
+    # --- --nonzero -----------------------------------------------------
+
+    def test_by_default_every_variable_is_listed(self):
+        text = self._success({"x1": 0, "x2": 1, "x3": 0})
+
+        assert self._success_listing(text) == ["  x1 = 0", "  x2 = 1", "  x3 = 0"]
+        assert "not shown" not in text
+
+    def test_nonzero_lists_only_non_zero_values_and_counts_the_rest(self):
+        text = self._success(
+            {"x1": 0, "x2": 1, "n3": 3, "neg": -2, "x4": 0, "x5": 0},
+            nonzero=True,
+        )
+
+        # The count line closes the listing, right before the blank line
+        # and the hard-constraint summary (checked by _success_listing).
+        assert self._success_listing(text) == [
+            "  n3 = 3",
+            "  neg = -2",
+            "  x2 = 1",
+            "  (3 variables with value 0 not shown)",
+        ]
+
+    def test_one_hidden_variable_is_counted_in_the_singular(self):
+        text = self._success({"x1": 0, "x2": 1}, nonzero=True)
+
+        assert self._success_listing(text) == [
+            "  x2 = 1",
+            "  (1 variable with value 0 not shown)",
+        ]
+
+    def test_nonzero_without_zeros_reads_exactly_as_the_default(self):
+        variables = {"x1": 1, "x2": 2}
+        text = self._success(variables, nonzero=True)
+
+        assert "not shown" not in text
+        assert text == self._success(variables)
+        assert text == self._success(variables, nonzero=False)
+
+    def test_nonzero_with_only_zeros_prints_just_the_count(self):
+        text = self._success({"x1": 0, "x2": 0, "x3": 0}, nonzero=True)
+
+        assert self._success_listing(text) == ["  (3 variables with value 0 not shown)"]
+
+    def test_the_closest_candidate_follows_the_same_rules(self):
+        variables = {"x10": 1, "x2": 0, "x1": 1, "x3": 0}
+
+        assert self._closest_listing(self._infeasible(variables)) == [
+            "  x1 = 1",
+            "  x2 = 0",
+            "  x3 = 0",
+            "  x10 = 1",
+        ]
+        text = self._infeasible(variables, nonzero=True)
+        # The count line comes right before the violation rates.
+        assert self._closest_listing(text) == [
+            "  x1 = 1",
+            "  x10 = 1",
+            "  (2 variables with value 0 not shown)",
+        ]
+        assert "  budget: 6 / 8 (75%)" in text.splitlines()
+
+    # --- end to end ----------------------------------------------------
+
+    def test_solve_lists_every_variable_by_default(self):
+        result = runner.invoke(app, ["solve", str(EXAMPLES_DIR / "knapsack.json")])
+
+        assert result.exit_code == 0, _output(result)
+        lines = result.output.splitlines()
+        for line in ("  item_a = 1", "  item_b = 0", "  item_c = 1", "  item_d = 0"):
+            assert line in lines
+        assert "not shown" not in result.output
+
+    def test_solve_nonzero_hides_the_zero_valued_variables(self):
+        result = runner.invoke(
+            app, ["solve", str(EXAMPLES_DIR / "knapsack.json"), "--nonzero"]
+        )
+
+        assert result.exit_code == 0, _output(result)
+        lines = result.output.splitlines()
+        assert "  item_a = 1" in lines
+        assert "  item_c = 1" in lines
+        assert not any(line.startswith(("  item_b =", "  item_d =")) for line in lines)
+        assert "  (2 variables with value 0 not shown)" in lines
+
+    @classmethod
+    def _without_timings(cls, value):
+        """``value`` with every measured timing field removed, at any depth."""
+        if isinstance(value, dict):
+            return {
+                key: cls._without_timings(item)
+                for key, item in value.items()
+                if key not in cls._TIMING_KEYS
+            }
+        if isinstance(value, list):
+            return [cls._without_timings(item) for item in value]
+        return value
+
+    def test_nonzero_has_no_effect_on_the_json_output(self):
+        path = str(EXAMPLES_DIR / "knapsack.json")
+        plain = runner.invoke(app, ["solve", path, "--json"])
+        flagged = runner.invoke(app, ["solve", path, "--json", "--nonzero"])
+
+        assert plain.exit_code == 0, _output(plain)
+        assert flagged.exit_code == 0, _output(flagged)
+        plain_payload = json.loads(plain.stdout)
+        flagged_payload = json.loads(flagged.stdout)
+        # The timing fields really are there, so removing them is not vacuous.
+        assert "elapsed_ms" in plain_payload
+        assert "solve_ms" in plain_payload["attempts"][0]
+        assert self._without_timings(plain_payload) == self._without_timings(
+            flagged_payload
+        )
+        # The variables keep the order the result model gives them: the
+        # natural order of the human report does not reach the JSON.
+        order = list(plain_payload["solutions"][0]["variables"])
+        assert list(flagged_payload["solutions"][0]["variables"]) == order
+        assert order == ["item_a", "item_b", "item_c", "item_d"]
+
+    def test_the_json_output_keeps_the_declared_variable_order(self, tmp_path):
+        # Declared as x10 then x2: the report reorders them, the JSON does not.
+        problem = {
+            "version": "1.0",
+            "name": "order",
+            "variables": [
+                {"name": "x10", "type": "binary"},
+                {"name": "x2", "type": "binary"},
+            ],
+            "objective": {
+                "direction": "maximize",
+                "linear_terms": [
+                    {"variable": "x10", "coefficient": 1},
+                    {"variable": "x2", "coefficient": 1},
+                ],
+            },
+            "constraints": [],
+            "solver": {"backend": "exact"},
+        }
+        path = tmp_path / "order.json"
+        path.write_text(json.dumps(problem))
+
+        report = runner.invoke(app, ["solve", str(path)])
+        as_json = runner.invoke(app, ["solve", str(path), "--json"])
+
+        assert report.exit_code == 0, _output(report)
+        lines = report.output.splitlines()
+        assert lines.index("  x2 = 1") < lines.index("  x10 = 1")
+        assert as_json.exit_code == 0, _output(as_json)
+        solution = json.loads(as_json.stdout)["solutions"][0]
+        assert list(solution["variables"]) == ["x10", "x2"]
+
+    def test_only_solve_offers_the_flag(self):
+        assert "--nonzero" in _plain(runner.invoke(app, ["solve", "--help"]).output)
+        for command in ("validate", "recommend"):
+            help_text = _plain(runner.invoke(app, [command, "--help"]).output)
+
+            assert "--nonzero" not in help_text

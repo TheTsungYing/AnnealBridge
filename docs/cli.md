@@ -91,13 +91,14 @@ Error: '<stdin>' is not valid JSON: Expecting value: line 1 column 1 (char 0)
 Validate, compile, solve, re-validate and rank a problem.
 
 ```bash
-annealbridge solve PROBLEM_FILE [--backend NAME] [--wall-clock-limit SECONDS] [--json]
+annealbridge solve PROBLEM_FILE [--backend NAME] [--wall-clock-limit SECONDS] [--nonzero] [--json]
 ```
 
 | Option | Meaning |
 | --- | --- |
 | `--backend NAME` | Override `solver.backend` from the JSON |
 | `--wall-clock-limit SECONDS` | Override `solver.wall_clock_limit_seconds` from the JSON (see [below](#the-wall-clock-limit)) |
+| `--nonzero` | List only the variables whose value is not 0, followed by a count of the ones left out; no effect with `--json` |
 | `--json` | Print the full `SolveResult` as JSON instead of the report |
 
 ```console
@@ -123,6 +124,36 @@ Optimality proven: yes
 
 `Elapsed` is the service's own wall clock for the whole call and varies from
 run to run; `Optimality proven` is `yes` only on an exhaustive backend.
+
+Variables are listed in natural name order: runs of digits inside a name
+compare by numeric value, so `p0_s2` comes before `p0_s10`, while the text
+between them compares as a case-sensitive string. On a large problem, where
+most variables of a solution are 0, `--nonzero` lists only the others and
+closes the listing with a count of the ones left out:
+
+```console
+$ annealbridge solve examples/knapsack.json --nonzero
+Problem:   knapsack
+Backend:   exact
+Status:    success
+Attempts:  1
+Elapsed:   6.1 ms
+
+Best solution (rank 1)
+  objective (maximize):  17
+  soft violation score:  0
+  item_a = 1
+  item_c = 1
+  (2 variables with value 0 not shown)
+
+Hard constraints: 1 / 1 satisfied
+Soft constraints: 0 violations
+Optimality proven: yes
+```
+
+The closest candidate an `infeasible` report prints is listed by the
+same rules. Neither the order nor `--nonzero` affects `--json`, which always
+carries every variable of every solution.
 
 A `version: "1.1"` problem with bounded integer variables reads the same way;
 integers come back as plain `int` values inside their declared bounds (a
@@ -532,6 +563,14 @@ it, byte for byte, so it can be saved or piped straight into another command:
 ```bash
 annealbridge example knapsack > problem.json
 annealbridge example shift_scheduling | annealbridge solve -
+```
+
+`shift_scheduling` compiles to 21 variables, so on the `exact` backend its
+JSON names it takes a few seconds and carries an `EXACT_NEAR_LIMIT` warning.
+For an answer right away, override it with a heuristic backend:
+
+```bash
+annealbridge example shift_scheduling | annealbridge solve - --backend simulated_annealing
 ```
 
 An unknown name lists the available ones on stderr and exits `2`:
