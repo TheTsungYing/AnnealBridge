@@ -1,15 +1,17 @@
-"""The MCP entry points: five real subprocesses, the rest in-process.
+"""The MCP entry points: six tests with real subprocesses, the rest in-process.
 
 This is the only test file allowed to spawn a subprocess (spec §26), and only
-five of its tests do. Three serve the four tools over stdio, covering every way
+six of its tests do. Three serve the four tools over stdio, covering every way
 the server is started: ``python -m annealbridge.interfaces.mcp.server``, the
 ``annealbridge-mcp`` console script the installed distribution generates, and
 the ``annealbridge mcp`` subcommand the MCP Registry entry resolves to.
 The second is the regression test for the 2026-09-11 install verification
 gaps 3 and 4 — the script now enters through
 ``annealbridge.interfaces.mcp_entrypoint``, and nothing else may notice.
-The other two keep one invalid ``--port`` and one ``--version`` run in a real
-process, the only place an exit code is seen leaving the process.
+Two more keep one invalid ``--port`` and one ``--version`` run in a real
+process, the only place an exit code is seen leaving the process. The last
+runs one solve with and without ``--log-level info`` (two processes), the
+only place the server's real stderr is seen during a solve.
 
 Every other argument, settings and version check drives ``server.main()``
 in-process, because each subprocess costs about two seconds. Those tests keep
@@ -34,6 +36,7 @@ from importlib import metadata
 
 import pytest
 from mcp import Client, StdioServerParameters
+from mcp.client.stdio import stdio_client
 
 from annealbridge.config import SettingsError
 from annealbridge.interfaces.mcp import server
@@ -199,6 +202,40 @@ def test_version_exits_0_with_invalid_settings_in_a_real_process():
     assert "WARNING" not in completed.stderr
     assert "Error:" not in completed.stderr
     assert "Traceback" not in completed.stderr
+
+
+async def _solve_once_and_read_stderr(arguments: list[str], stderr_path) -> str:
+    """Start the console script with ``arguments``, run one solve of the
+    server's own example problem over stdio, and return what the server wrote
+    to stderr. ``stdio_client`` hands ``errlog`` to the child process as its
+    stderr, so the file must be a real one with a file descriptor."""
+    params = StdioServerParameters(command=_console_script(), args=arguments)
+    with open(stderr_path, "w+", encoding="utf-8") as errlog:
+        async with Client(stdio_client(params, errlog=errlog)) as client:
+            result = await client.call_tool(
+                "solve_optimization", {"problem": server.EXAMPLE_PROBLEM}
+            )
+            assert result.is_error is False
+            assert result.structured_content["status"] == "success"
+    with open(stderr_path, encoding="utf-8") as errlog:
+        return errlog.read()
+
+
+async def test_log_level_controls_solve_logging_in_a_real_process(tmp_path):
+    """In a real process over stdio, the stderr a host may display: with no
+    ``--log-level`` a successful local solve leaves no ``INFO`` line there,
+    and ``--log-level info`` brings the per-attempt summary back. Only a real
+    process shows what actually reaches the child's stderr; the level itself
+    is covered in-process by
+    ``test_log_level_sets_the_root_level_and_keeps_the_one_stderr_handler``."""
+    quiet = await _solve_once_and_read_stderr([], tmp_path / "default.log")
+    verbose = await _solve_once_and_read_stderr(
+        ["--log-level", "info"], tmp_path / "info.log"
+    )
+
+    assert [line for line in quiet.splitlines() if " INFO " in line] == []
+    info_lines = [line for line in verbose.splitlines() if " INFO " in line]
+    assert any("attempt 1" in line for line in info_lines), verbose
 
 
 def _refuse_to_serve(*args, **kwargs):
@@ -411,7 +448,8 @@ SERVER_LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
 def test_server_logs_through_one_stderr_handler_in_its_own_format(monkeypatch, capsys):
     """By the time ``main()`` starts serving, the root logger has exactly one
     handler: a plain ``StreamHandler`` on stderr with the server's format, at
-    ``INFO``.
+    ``WARNING`` when no ``--log-level`` is given, so a host that shows the
+    server's stderr is not flooded with per-solve ``INFO`` lines.
 
     Importing the server module already configured the root logger: the SDK's
     ``MCPServer`` calls ``logging.basicConfig`` with a ``RichHandler`` on a
@@ -454,7 +492,7 @@ def test_server_logs_through_one_stderr_handler_in_its_own_format(monkeypatch, c
     ] == []
     assert [kind for kind, _, _ in handlers if kind.__name__ == "RichHandler"] == []
     assert handlers == [(logging.StreamHandler, stderr, SERVER_LOG_FORMAT)]
-    assert level == logging.INFO
+    assert level == logging.WARNING
     assert root.handlers == handlers_before
     assert root.level == level_before
     assert capsys.readouterr().out == ""
@@ -482,3 +520,86 @@ def test_unknown_variable_warning_is_logged_in_the_server_format(monkeypatch, ca
         "variable(s): ANNEALBRIDGE_NOT_A_REAL_SETTING"
     ) in stderr_when_serving[0]
     assert capsys.readouterr().out == ""
+
+
+@pytest.mark.parametrize(
+    ("log_level", "expected_level"),
+    [
+        ("debug", logging.DEBUG),
+        ("info", logging.INFO),
+        ("warning", logging.WARNING),
+        ("error", logging.ERROR),
+    ],
+)
+@pytest.mark.parametrize("transport", ["stdio", "streamable-http"])
+@pytest.mark.usefixtures("in_process_main")
+def test_log_level_sets_the_root_level_and_keeps_the_one_stderr_handler(
+    log_level, expected_level, transport, monkeypatch, capsys
+):
+    """``--log-level`` picks the root logger's level for either transport,
+    and changes nothing else about the log setup: still exactly one plain
+    ``StreamHandler`` on stderr, in the server's format."""
+    seen = []
+
+    def record_the_root_logger(*args, **kwargs):
+        root = logging.getLogger()
+        handlers = [
+            (
+                type(handler),
+                getattr(handler, "stream", None),
+                handler.formatter._fmt if handler.formatter else None,
+            )
+            for handler in root.handlers
+        ]
+        seen.append((handlers, root.level))
+
+    monkeypatch.setitem(vars(server.mcp), "run", record_the_root_logger)
+    monkeypatch.setattr(
+        sys,
+        "argv",
+        ["annealbridge-mcp", "--transport", transport, "--log-level", log_level],
+    )
+    # capsys has replaced sys.stderr; the handler must write to this object.
+    stderr = sys.stderr
+
+    server.main()
+
+    assert len(seen) == 1
+    handlers, level = seen[0]
+    assert handlers == [(logging.StreamHandler, stderr, SERVER_LOG_FORMAT)]
+    assert level == expected_level
+    assert capsys.readouterr().out == ""
+
+
+@pytest.mark.usefixtures("in_process_main")
+def test_invalid_log_level_exits_2_with_a_message_and_no_traceback(monkeypatch, capsys):
+    """An unknown ``--log-level`` is refused by argparse before logging is
+    configured or the settings are read: exit code 2, argparse's usage and
+    ``invalid choice`` line on stderr, no traceback, and no serving (the
+    ``in_process_main`` guard)."""
+    monkeypatch.setattr(sys, "argv", ["annealbridge-mcp", "--log-level", "loud"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        server.main()
+
+    assert excinfo.value.code == 2
+    captured = capsys.readouterr()
+    assert "--log-level" in captured.err
+    assert "invalid choice" in captured.err
+    assert "Traceback" not in captured.err
+    assert captured.out == ""
+
+
+@pytest.mark.usefixtures("in_process_main")
+def test_help_lists_the_log_level_argument(monkeypatch, capsys):
+    """``--log-level`` is parsed early, before the settings are read, yet the
+    full parser declares it too, so ``--help`` lists it with its choices."""
+    monkeypatch.setattr(sys, "argv", ["annealbridge-mcp", "--help"])
+
+    with pytest.raises(SystemExit) as excinfo:
+        server.main()
+
+    assert excinfo.value.code == 0
+    help_text = capsys.readouterr().out
+    assert "--log-level" in help_text
+    assert "{debug,info,warning,error}" in help_text

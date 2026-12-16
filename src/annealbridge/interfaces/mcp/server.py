@@ -385,6 +385,33 @@ def _add_version_argument(parser: argparse.ArgumentParser) -> None:
     )
 
 
+# Each --log-level choice and the root-logger level it selects.
+_LOG_LEVELS = {
+    "debug": logging.DEBUG,
+    "info": logging.INFO,
+    "warning": logging.WARNING,
+    "error": logging.ERROR,
+}
+
+
+def _add_log_level_argument(parser: argparse.ArgumentParser) -> None:
+    """``--log-level``: the root logger's level, ``warning`` by default.
+
+    Declared through this one helper on both parsers in :func:`main` — the
+    early one that must know the level before the settings are read, and the
+    full one that lists it in ``--help`` — so the two cannot disagree on its
+    choices or default."""
+    parser.add_argument(
+        "--log-level",
+        choices=tuple(_LOG_LEVELS),
+        default="warning",
+        help=(
+            "Logging level; logs go to stderr only (default: warning). "
+            "'info' adds summary lines for every solve."
+        ),
+    )
+
+
 def main(argv: Sequence[str] | None = None, prog: str = "annealbridge-mcp") -> None:
     """Entry point for ``annealbridge-mcp`` (spec §25).
 
@@ -397,7 +424,12 @@ def main(argv: Sequence[str] | None = None, prog: str = "annealbridge-mcp") -> N
     Invalid ``ANNEALBRIDGE_*`` settings — refused when read, or when the
     service is wired from them — are reported on stderr and end the process
     with exit code 2 instead of a traceback. Logs go to stderr only, in the
-    ``%(asctime)s %(levelname)s %(name)s: %(message)s`` format.
+    ``%(asctime)s %(levelname)s %(name)s: %(message)s`` format, at the level
+    ``--log-level`` selects for either transport: ``warning`` by default, so
+    a host that shows the server's stderr sees warnings and errors only;
+    ``info`` adds the per-solve summary lines. ``--log-level`` is parsed
+    before the settings are read, because logging must be configured by
+    then; an invalid value ends the process with argparse's exit code 2.
 
     ``--version`` is answered first, before the settings are read, by
     ``mcp_entrypoint.answer_version_request``: it prints
@@ -423,8 +455,16 @@ def main(argv: Sequence[str] | None = None, prog: str = "annealbridge-mcp") -> N
     # The same check the console-script shim runs, so ``python -m`` and a
     # direct call answer it identically.
     answer_version_request(argv, prog)
+    # Only --log-level is parsed here, by a parser that knows nothing else:
+    # parse_known_args leaves every other argument, --help included, to the
+    # full parser below. An invalid level ends the process here with
+    # argparse's usage line and exit code 2, before any logging is set up.
+    log_level_parser = argparse.ArgumentParser(prog=prog, add_help=False)
+    _add_log_level_argument(log_level_parser)
+    log_level = log_level_parser.parse_known_args(argv)[0].log_level
     # Logging is configured before the settings are read, so even the
-    # unknown-variable WARNING they may log comes out in this format.
+    # unknown-variable WARNING they may log comes out in this format; the
+    # default level, WARNING, still lets it through.
     # ``force=True`` is required: constructing ``MCPServer`` at import time
     # already ran the SDK's own ``basicConfig`` (a rich handler), and a plain
     # ``basicConfig`` does nothing once the root logger has a handler. The
@@ -434,7 +474,7 @@ def main(argv: Sequence[str] | None = None, prog: str = "annealbridge-mcp") -> N
     # channel and must carry nothing else.
     logging.basicConfig(
         stream=sys.stderr,
-        level=logging.INFO,
+        level=_LOG_LEVELS[log_level],
         format="%(asctime)s %(levelname)s %(name)s: %(message)s",
         force=True,
     )
@@ -448,6 +488,9 @@ def main(argv: Sequence[str] | None = None, prog: str = "annealbridge-mcp") -> N
     )
     # Already answered above; declared again so --help lists it.
     _add_version_argument(parser)
+    # Already applied above; declared again so --help lists it and the full
+    # parser does not refuse it as unrecognised.
+    _add_log_level_argument(parser)
     parser.add_argument(
         "--transport",
         choices=("stdio", "streamable-http"),
