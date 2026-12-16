@@ -61,7 +61,9 @@ ends both the same way. The subcommand exists for the
 script whose name differs from the PyPI project.
 
 The `annealbridge-mcp` command itself is installed either way, extra or not.
-Without the extra it does not start: it prints one line on stderr,
+Without the extra the server does not start: any invocation other than
+`--version` — no arguments, `--help` and every transport option included —
+prints one line on stderr,
 
 ```console
 $ annealbridge-mcp
@@ -70,8 +72,24 @@ Error: the MCP server needs the optional "mcp" dependency; install it with: pip 
 
 and ends with exit code `2`, leaving stdout empty — a missing extra is
 reported, never a `ModuleNotFoundError` traceback. Install the extra and the
-same command works. An installed `mcp` release too old for this version of
-AnnealBridge is reported the same way — one stderr line, exit code `2`, no
+same command works.
+
+`--version` is the one exception, because the version of the installed
+package is worth knowing whether or not the server can run. Without the extra
+it still prints `annealbridge <version>` on stdout and ends with exit code
+`0`, and adds one line on stderr saying what the server itself would need:
+
+```console
+$ annealbridge-mcp --version
+annealbridge <version>
+Note: the MCP server itself needs the optional "mcp" dependency; install it with: pip install "annealbridge[mcp]"
+```
+
+With the extra installed, `--version` prints the same stdout line without the
+note; its output is exactly what it was before.
+
+An installed `mcp` release too old for this version of AnnealBridge is
+reported like a missing extra — one stderr line, exit code `2`, no
 traceback — with an upgrade hint instead:
 
 ```console
@@ -92,14 +110,25 @@ refuses to be wired from, such as a registered backend declaring a limit key
 the policy has no value for — is reported on stderr as one `Error: ...` line
 and ends the process with exit code `2` rather than a traceback, so a
 misconfigured server fails at launch instead of on the first tool call. A
-missing `[mcp]` extra ends the same way, with the same exit code. Logs go to
-stderr at `INFO` level, one line per record in the form
-`<asctime> <LEVEL> <logger name>: <message>` — the unknown-variable `WARNING`
-included — which keeps stdout clean for the stdio protocol. That format is
-set up by the entry point, so it applies to `annealbridge-mcp` and
+missing `[mcp]` extra ends the same way, with the same exit code (`--version`
+aside, as described above).
+
+Logs go to stderr, one line per record in the form
+`<asctime> <LEVEL> <logger name>: <message>`, which keeps stdout clean for
+the stdio protocol. The default level is `WARNING`, so a server running
+normally writes nothing per call; the unknown-variable `WARNING` is still
+printed at that default. `--log-level {debug,info,warning,error}` (see
+[Streamable HTTP](#streamable-http) for the full argument list) changes the
+level for either transport. At `--log-level info` each call is traced: a
+successful local solve logs one line summarising the problem and three per
+attempt — the compile, the backend and the attempt's outcome — and a
+rejected problem document or a tool error is logged at `INFO` as well. That
+format and level are set up by the entry point, so they apply to
+`annealbridge-mcp`, `annealbridge mcp` and
 `python -m annealbridge.interfaces.mcp.server`; a use that bypasses it
 (`mcp dev`, an embedding host, an in-memory `Client(mcp)`) keeps the MCP
-SDK's own log handler and format.
+SDK's own log handler, format and level, and `--log-level` does not apply to
+it.
 
 Used without the entry point, the server builds its service on the first
 tool call instead of at launch. An invalid setting then cannot end the
@@ -173,6 +202,9 @@ free text; the shapes are described in [Output format](output-format.md).
 Every field of those schemas carries a description, so an agent reading a
 result does not have to guess what a field means — that `energy` is for
 debugging only, or that `feasible_samples` counts deduplicated candidates.
+`tools/list` publishes the first sentence of each field's description; the
+full text is in [Output format](output-format.md) for the results and in the
+problem model's own schema for the input (see [Context cost](#context-cost)).
 
 The three tools that do real work run the synchronous, CPU-bound core in a
 worker thread, so one large problem cannot freeze the event loop and with it
@@ -201,7 +233,8 @@ everything the ones before it do; a
 counting rule — exactly, at most or at least *k* of a set of binary
 variables — written in `cardinality_constraints`, where a hard at-most-one
 needs no slack variable on a bqm backend; integer coefficients on
-inequalities; unknown fields being rejected); a short note on
+inequalities; unknown fields being rejected; when to turn on
+`solver.postprocess`); a short note on
 [templates](problem-format.md#templates-version-13) — index sets, parameters,
 variable families and template lists that the server expands, for a problem
 whose rules repeat over sets, with the `tsp_template` example to read; and one
@@ -215,19 +248,42 @@ limit; those come from `get_optimization_capabilities`.
 The backend section is the one piece of guidance that is about the agent's
 own behaviour rather than the document: a backend the user named is used as
 given and never substituted; otherwise the agent calls `recommend_backend`
-and reads the reason codes — an exhaustive backend that fits proves
-optimality, `R_DENSE_STRENGTH` marks a local heuristic that reaches the same
-energy faster on this problem's shape and `R_PENALTY_WEAKNESS` one with a
-lower hit rate on it, local backends are free while remote ones spend quota.
-When more than one local
-backend is usable and the user did not ask to be left out of the loop, the
-agent is told to present the top entries with one-line reasons and **ask**
-which to run, rather than to pick silently; either way the answer says which
-backend ran and why.
+and, when the first usable entry is a local backend, runs it **without
+asking** — local backends are free, and a question before every solve is a
+round trip the user did not ask for. The reason codes say why that entry
+leads — an exhaustive backend that fits proves optimality,
+`R_DENSE_STRENGTH` marks a local heuristic that reaches the same energy
+faster on this problem's shape and `R_PENALTY_WEAKNESS` one with a lower hit
+rate on it — and the answer says which backend ran and why, and whether the
+result is the proven optimum (`optimality_proven`). The agent is told to ask
+first in two cases only: the backend to run is a remote one, which spends
+vendor quota and needs credentials, or the user asked to compare backends or
+to be consulted; it then presents the top entries with one-line reasons. The
+server's own rule is unchanged: `recommend_backend` advises, and
+`solve_optimization` runs exactly the backend the document names.
 
-The instructions also name the server's other two surfaces — the three
-[prompts](#prompts) and the [resources](#resources) under `annealbridge://`
-— so an agent that reads nothing else still learns they are there.
+A **reading an "infeasible" result** section keeps an agent from overstating
+a failed search. On `status: "infeasible"` the agent reads
+`infeasibility_proven` first. Only when it is `true` — an exhaustive backend
+enumerated every assignment and none was feasible — may the agent tell the
+user that no solution exists. When it is `false`, a heuristic or remote
+backend found no feasible solution this time, which proves nothing: the
+agent says exactly that, never "there is no solution", and offers a next
+step — an exhaustive backend if `recommend_backend` lists one as usable,
+another backend or more reads, or relaxing the requirement that
+`infeasibility` shows was rejected most often.
+
+The instructions also say where the document format is written down: the
+`problem` parameter of `solve_optimization` publishes the problem schema with
+one line per field, `validate_optimization_problem` and `recommend_backend`
+take that same document, and the `annealbridge://schema` resource (or
+`get_optimization_capabilities` with `include_schema: true`) has every
+field's full description. They state that a tool takes only the arguments it
+declares, and that solver settings such as the backend belong in the
+document, not in the call (see [Tool arguments](#tool-arguments)). And they
+name the server's other two surfaces — the three [prompts](#prompts) and the
+[resources](#resources) under `annealbridge://` — so an agent that reads
+nothing else still learns they are there.
 
 A `problem` argument that does not fit the schema — a field the schema does
 not declare at any level (refused, never dropped), a missing required field,
@@ -237,13 +293,131 @@ tool error. `validate_optimization_problem`, `recommend_backend` and
 structured result, `valid: false` or `status: "invalid_problem"`, whose
 `errors` list every such field at once as `UNKNOWN_FIELD`, `MISSING_FIELD` or
 `INVALID_FIELD_VALUE` with its path — the same shape as the result for a
-semantic error, which follows once the document fits the schema. The
-published input schema is unchanged: still the full problem model with
-`additionalProperties: false`, so a schema-aware host may refuse such a
-document before sending it. Only a call with no `problem` argument at all is
-still refused by the MCP SDK as a tool error. See
+semantic error, which follows once the document fits the schema. Only
+`solve_optimization` publishes the full problem model as its input schema,
+with `additionalProperties: false` at every level, so a schema-aware host may
+refuse such a document before sending it to that tool.
+`validate_optimization_problem` and `recommend_backend` publish `problem` as a
+plain object that points at the schema (see [Context cost](#context-cost)),
+so a document given to them always reaches the server, which answers with
+the structured errors above. Three kinds of call are still tool errors
+rather than structured results: a call with no `problem` argument at all and
+an argument whose type cannot be converted, both refused by the MCP SDK, and
+a call carrying an argument the tool does not declare, refused by the server
+(see [Tool arguments](#tool-arguments)). See
 [Schema errors](errors.md#schema-errors) and
 [Unknown fields are rejected](problem-format.md#unknown-fields-are-rejected).
+
+### Tool arguments
+
+Each tool takes only the arguments listed in the table above, and an argument
+a tool does not declare is refused, never ignored. The MCP SDK on its own
+drops such an argument without a word: a `solve_optimization` call carrying
+`"backend": "exact"` beside `problem` used to run on whatever backend the
+document named and return `success`, while the agent believed it had chosen
+`exact`. The server now refuses the call before the tool runs, for all four
+tools, with a tool error (`isError: true`):
+
+```text
+Error executing tool solve_optimization: unknown argument "backend"; solve_optimization takes only: problem. An argument a tool does not declare is refused, never ignored. Solver settings are part of the problem document, not tool arguments: write problem.solver.backend.
+```
+
+The message names every undeclared argument and the arguments the tool does
+take. When a name is a solver setting, it points at `problem.solver.<name>`;
+when it is another top-level field of the problem document, such as
+`variables`, it says `The problem argument is the whole document: put
+problem.variables inside it.` Only argument names are reported — in their
+JSON spelling, each cut to 64 characters, at most five listed — and never
+their values. Each tool's published input schema carries
+`additionalProperties: false` at its top level, so the rule is visible before
+a call is made.
+
+Two lenient readings are kept on purpose, because neither discards anything
+the caller sent:
+
+- `problem` may arrive as a JSON string instead of an object — some hosts
+  serialise nested objects that way. The MCP SDK parses the string first,
+  and the result is exactly the one the object would have given. A string
+  that is not JSON is still answered with a structured `INVALID_FIELD_VALUE`
+  error ("the problem must be a JSON object"), not a tool error.
+- `include_schema` accepts an unambiguous spelling of a boolean, such as
+  `"true"`, `"yes"`, `"no"` or `1`. A value that cannot be read as either,
+  such as `"maybe"`, is refused by the MCP SDK as a tool error.
+
+A call is therefore a tool error, rather than a structured result, in exactly
+three cases: it carries no `problem` argument where one is required (refused
+by the MCP SDK), an argument has a type that cannot be converted (refused by
+the MCP SDK), or it carries an argument the tool does not declare (refused by
+the server). Each is logged at `INFO`, which `--log-level info` shows (see
+[Installation](#installation)).
+
+### Context cost
+
+Most hosts place the tool descriptions and input schemas from `tools/list`,
+and the instructions from initialize, in the model's context for the whole
+session, so their size is a cost every conversation pays before the first
+call. Whether a host also shows the model the output schemas differs from
+host to host. The figures below are what the server returns, measured as the
+number of characters of each tool definition serialised to JSON (by alias,
+`null` fields left out, non-ASCII characters kept as they are), summed, plus
+the number of characters of the instructions text. They are not a
+measurement of what any particular host puts in the model's context.
+
+| | 0.5.0 | Now |
+| --- | ---: | ---: |
+| `tools/list` | 159,666 | 62,794 |
+| Instructions | 8,315 | 9,692 |
+| **Total** | **167,981** | **72,486** |
+
+In 0.5.0 the full problem schema, about 36,200 characters, appeared once in
+each of the three tools that take a `problem`. Today the tools measure:
+
+| Tool | Characters |
+| --- | ---: |
+| `get_optimization_capabilities` | 6,176 |
+| `validate_optimization_problem` | 4,796 |
+| `recommend_backend` | 5,811 |
+| `solve_optimization` | 46,011 (input schema about 25,600, output schema about 16,500) |
+
+At a rough four characters per token, the total is in the order of 18,000
+tokens, down from about 42,000; that is an estimate, not a count from any
+tokenizer.
+
+The reduction comes from three changes, all at the `tools/list` boundary:
+
+- **One copy of the problem schema.** Only `solve_optimization` publishes the
+  full problem schema for its `problem` parameter.
+  `validate_optimization_problem` and `recommend_backend` publish `problem`
+  as `{"type": "object", "description": ...}`, the description pointing at
+  `solve_optimization`'s `problem` parameter, the `annealbridge://schema`
+  resource and `get_optimization_capabilities` with `include_schema: true`.
+- **First sentences in the schemas.** Every description inside a published
+  input or output schema is cut to its first sentence, and the property
+  `title` that pydantic derives from a field's name is left out. Types,
+  enums, bounds, defaults, `required` and `additionalProperties` are copied
+  as they are, so the published schemas describe exactly the same documents
+  and results as before. The descriptions of a tool's own parameters
+  (`problem`, `include_schema`) are kept whole.
+- **Shorter tool descriptions.** The docstring indentation is removed, and
+  paragraphs that repeated the server instructions are gone.
+
+None of this loses the full text. The `annealbridge://schema` resource,
+`annealbridge export-schema` and `get_optimization_capabilities` with
+`include_schema: true` still return `OptimizationProblem`'s own schema,
+word for word, every field's full description included; the full
+description of every result field is in [Output format](output-format.md).
+Nor does it loosen what the server accepts: all three tools that take a
+`problem` hand it to the same parser, so an unknown field, a missing field or
+a value of the wrong type at any level still comes back as `UNKNOWN_FIELD`,
+`MISSING_FIELD` or `INVALID_FIELD_VALUE` with its path and a
+`recommended_action`.
+
+`tests/mcp/test_tools_list.py` holds the line: the total above must stay
+within 75,000 characters, and the input schemas of
+`validate_optimization_problem` and `recommend_backend` within 1,000
+characters each. A change that crosses the budget is meant to be shortened,
+or the budget raised deliberately and the figures on this page updated with
+it.
 
 ### `get_optimization_capabilities`
 
@@ -299,7 +473,10 @@ listed with `available: false` and the redacted failure as its
 
 Checks a problem without solving it.
 
-- **Input:** `problem`.
+- **Input:** `problem`, the same document `solve_optimization` takes. Its
+  published schema is a plain object that points at the problem schema
+  rather than repeating it (see [Context cost](#context-cost)); the server
+  checks the whole document either way.
 - **Returns:** `ProblemValidationResult` — `valid`, all errors (each with a
   `recommended_action`: the semantic errors, or the
   [schema errors](errors.md#schema-errors) of a document that does not fit the
@@ -346,7 +523,9 @@ and `annealbridge expand` prints it on the command line (see
 
 Ranks this server's backends for a given problem.
 
-- **Input:** `problem`.
+- **Input:** `problem`, published like `validate_optimization_problem`'s: a
+  plain object pointing at the problem schema, the whole document still
+  checked by the server.
 - **Returns:** `BackendRecommendationResult` — one entry per backend with its
   rank, whether it is `usable` right now, the model type it would compile to,
   deterministic reason codes, blocking errors, the warnings
@@ -406,9 +585,9 @@ The rule is conservative, and an agent should know where. A large dense
 problem that carries one effective hard constraint is ranked
 `simulated_annealing`, `tabu`, `simulated_bifurcation` even at a size where
 simulated bifurcation might finish far sooner, because the speed advantage was
-measured only on unconstrained instances. Faced with that combination, tell
-the user the ranking is playing safe, or ask which trade they want, instead of
-presenting the top entry as the only option. See
+measured only on unconstrained instances. Faced with that combination, say in
+the answer that the ranking is playing safe and name the alternative, instead
+of presenting the top entry as the only option. See
 [Backends](backends.md#how-recommend-orders-the-local-heuristics) for the
 measurements the thresholds come from.
 
@@ -416,7 +595,9 @@ measurements the thresholds come from.
 
 Validates, compiles, solves, re-validates and ranks.
 
-- **Input:** `problem`.
+- **Input:** `problem`. This is the one tool whose published input schema is
+  the full problem schema, with each field's description cut to its first
+  sentence (see [Context cost](#context-cost)).
 - **Returns:** `SolveResult` — ranked feasible solutions with per-constraint
   evaluations and objective values, or a structured error with a
   `recommended_action`. Domain failures are results, not exceptions:
@@ -433,10 +614,11 @@ Validates, compiles, solves, re-validates and ranks.
   progress out of the total the attempt budget allows. Nothing finer, never
   per read, and no configuration value in the message. Without a progress
   token nothing is sent. A notification that cannot be delivered (the host
-  went away mid-solve) is logged once on the server and the rest are
-  skipped; the solve itself finishes and returns its result regardless. The
-  server uses progress notifications only, not MCP logging, which the
-  2026-07-28 protocol deprecates and delivers only on a per-request opt-in.
+  went away mid-solve) is logged once on the server, at `INFO` (shown with
+  `--log-level info`), and the rest are skipped; the solve itself finishes
+  and returns its result regardless. The server uses progress notifications
+  only, not MCP logging, which the 2026-07-28 protocol deprecates and
+  delivers only on a per-request opt-in.
   Once the server has seen the cancellation no further progress notification
   is sent.
 - **Cancellation:** a cancelled request stops the solve; see
@@ -470,9 +652,15 @@ Things worth knowing before calling it:
   the server.
 - Every candidate is re-validated against the *original* problem, never judged
   by the solver's energy or by a sampler's own feasibility flag.
-- On an `infeasible` result, read `infeasibility` to learn which candidate came
-  closest to feasibility and how often each hard constraint was violated,
-  instead of reporting only that nothing was found.
+- On an `infeasible` result, read `infeasibility_proven` first. Only `true`
+  — an exhaustive backend enumerated every assignment and none was feasible —
+  means the problem has no solution. `false` means a heuristic or remote
+  backend found no feasible solution this time, which is not a proof, and the
+  answer must not say that no solution exists; the server instructions tell
+  the agent to say so plainly and offer a next step (see
+  [SolveStatus](output-format.md#solvestatus)). Then read `infeasibility` to
+  learn which candidate came closest to feasibility and how often each hard
+  constraint was violated, instead of reporting only that nothing was found.
 - `solver.wall_clock_limit_seconds` caps how long the server spends on the
   solve; `null` (the default) sets no limit. It is a ceiling, not a budget:
   when it runs out the result holds what was completed, re-validated and
@@ -487,8 +675,17 @@ Things worth knowing before calling it:
   and locally improves the best samples of each attempt in the original
   variables, on this machine, before ranking; each solution's `source` says
   whether the solver or post-processing produced it, and
-  `attempts[].postprocess` what it did. It costs local CPU time, not quota,
-  and is ignored on an exhaustive backend. See
+  `attempts[].postprocess` what it did. It costs local CPU time, not quota.
+  The server instructions give the agent a rule for it: turn it on when the
+  backend that runs is not exhaustive — any heuristic or remote backend —
+  and the problem has a hard constraint, which is where a heuristic's samples
+  are most often infeasible or far from the optimum. An exhaustive backend
+  (one whose `recommend_backend` reasons carry an `R_EXACT_` code, or whose
+  capabilities say `exhaustive: true`) ignores it with a `PARAMETER_IGNORED`
+  warning, so the rule leaves it off there; and a problem too large for it
+  is refused with `POSTPROCESS_LIMIT` before solving, in which case the agent
+  sets it back to `"none"`. The default itself is unchanged: a document that
+  does not mention `postprocess` runs without it. See
   [Post-processing](problem-format.md#post-processing).
 - Whatever the `status`, `warnings` holds the same advisory warnings
   `validate_optimization_problem` gives for that backend (`SEED_IGNORED`,
@@ -601,7 +798,9 @@ The schema resource is the same text `annealbridge export-schema` prints and
 the same object `get_optimization_capabilities` returns as
 `problem_json_schema` when called with `include_schema: true` — three ways to
 the one schema, so a host that can read resources need not spend a tool call
-on it.
+on it. The schema `solve_optimization` publishes in `tools/list` is a
+compact form of it, with each description cut to its first sentence; these
+three return every description in full (see [Context cost](#context-cost)).
 
 ## Claude Desktop (stdio)
 
@@ -705,7 +904,8 @@ annealbridge-mcp --transport streamable-http --host 127.0.0.1 --port 8000
 | `--transport` | `stdio` | `stdio` or `streamable-http` |
 | `--host` | `ANNEALBRIDGE_HTTP_HOST`, i.e. `127.0.0.1` | Non-empty, no whitespace. Ignored for stdio |
 | `--port` | `ANNEALBRIDGE_HTTP_PORT`, i.e. `8000` | `1`–`65535` (`0` is refused). Ignored for stdio |
-| `--version` | — | Print `annealbridge <version>` and exit `0` without starting a transport. Read before any setting, so it works even when an `ANNEALBRIDGE_*` value is invalid |
+| `--log-level` | `warning` | `debug`, `info`, `warning` or `error`: the level of the log written to stderr, for either transport. `info` traces each call (see [Installation](#installation)) |
+| `--version` | — | Print `annealbridge <version>` and exit `0` without starting a transport. Read before any setting, so it works even when an `ANNEALBRIDGE_*` value is invalid, and works without the `[mcp]` extra too, adding a note on stderr (see [Installation](#installation)) |
 
 > **Security.** The server has **no authentication or authorization of any
 > kind.** It binds `127.0.0.1` by default, and binding beyond localhost must
@@ -770,10 +970,10 @@ it is what a simple problem takes.
    codes and the blocking errors that make one unusable, so the agent picks on
    evidence rather than on a name. It is advisory: the agent still writes the
    backend it wants into `solver.backend`, and a backend the user *did* name
-   is used as given. When several local backends are usable and the user did
-   not ask for an answer without being consulted, the server instructions tell
-   the agent to show the top entries with their reasons and ask which to run
-   instead of deciding alone.
+   is used as given. When the first usable entry is a local backend, the
+   server instructions tell the agent to run it without asking and to say in
+   the answer which backend ran and why; it asks first only before a remote
+   backend, or when the user wanted to compare backends or be consulted.
 4. **`solve_optimization`** — last, whether or not the steps above were taken.
    Its result carries the ranked solutions and, on failure, a structured error
    with a recommended action. Its `warnings` are the same ones step 2 gives for

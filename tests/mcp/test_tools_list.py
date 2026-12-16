@@ -152,7 +152,7 @@ async def test_solve_docstring_points_at_recommend_backend():
 # tools/list plus the instructions from initialize. Most hosts place the
 # descriptions and input schemas in the model's context for the whole
 # session, so this is a cost every conversation pays. Measured at about
-# 71,000 characters when the budget was set (0.5.0 published 168,000, the
+# 72,500 characters when the budget was set (0.5.0 published 168,000, the
 # problem schema three times over); the ceiling leaves room for a few new
 # fields, not for a second copy of the schema.
 CONTEXT_BUDGET_CHARS = 75_000
