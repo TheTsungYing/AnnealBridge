@@ -612,8 +612,11 @@ annealbridge mcp [--transport {stdio,streamable-http}] [--host HOST] [--port POR
 
 Every argument is handed to the server's own parser, `--help` and `--version`
 included, so this subcommand and `annealbridge-mcp` answer identically; the
-options are documented in [the MCP server page](mcp.md). Without the `[mcp]`
-extra it prints the same one-line install hint on stderr and exits `2`.
+options are documented in [the MCP server page](mcp.md), `--log-level`
+included. Without the `[mcp]` extra it prints the same one-line install hint
+on stderr and exits `2`, with one exception: `--version` prints the version
+and exits `0`, adding one note on stderr that the server itself needs the
+extra.
 
 It exists because the MCP Registry composes a package command as
 `<runtimeHint> <runtimeArguments> <identifier> <packageArguments>`, and

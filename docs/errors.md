@@ -258,9 +258,14 @@ shape of any other `invalid_problem` result; the other two answer
 }
 ```
 
-The one exception is a call that carries no `problem` argument at all: the MCP
-SDK refuses it before the tool runs, so it comes back as a plain SDK tool error
-(`isError: true`) rather than a result.
+Three kinds of call are tool errors (`isError: true`) rather than structured
+results. Two are refused by the MCP SDK before the tool runs: a call that
+carries no `problem` argument at all, and an argument whose type cannot be
+converted to the declared one. The third is refused by the server: a call that
+carries an argument the tool does not declare (`"backend": "exact"` beside
+`problem`, for example). The message names the argument and, when it is a field
+of the problem document, where it belongs (`problem.solver.backend`); it is
+never ignored.
 
 On the CLI, `solve`, `validate` and `recommend` exit `2` and print the schema
 errors to stderr in the same `[CODE] path: message` layout as every other error
@@ -379,7 +384,7 @@ different kind. The ranking never rewrites
 | `1` | A domain answer that is not success: a non-`success` `SolveResult`, an invalid problem for `validate` or `recommend`, expansion errors for `expand`. The structured errors are printed either way. |
 | `2` | The request never reached the service. |
 
-Exit code `2` covers four situations:
+Exit code `2` covers five situations:
 
 - the input file cannot be read, is not valid JSON (a document nested too
   deeply or holding an integer too long to parse included), or is not a valid
@@ -394,6 +399,7 @@ Exit code `2` covers four situations:
   on a backend that cannot honour it, is a semantic error instead, reported
   in the command's result (`INVALID_SOLVER_PREFERENCE`,
   `WALL_CLOCK_LIMIT_UNSUPPORTED`) with exit code `1`;
+- `annealbridge example` names an example that does not exist;
 - an `ANNEALBRIDGE_*` environment variable holds an illegal value. The message
   names the variable only — values are never echoed back, in case one holds a
   secret. An `ANNEALBRIDGE_*` variable that is not recognised at all is *not*

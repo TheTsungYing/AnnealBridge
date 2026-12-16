@@ -7,6 +7,146 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+
+Read these before upgrading an existing installation or client; each is
+described in full under Added, Changed or Fixed below. No field was added to
+or removed from the problem schema or the results, and the dependency floors
+are unchanged.
+
+- **One more code.** The catalog grows from 65 to 66 codes with the advisory
+  warning `POSTPROCESS_RECOMMENDED`; a result from a heuristic or remote
+  backend may now carry it. `status`, solutions and ranking are unchanged.
+- **`NON_INTEGER_INEQUALITY` is reported once per constraint**, at
+  `constraints[i]`, where it used to be reported once per non-integer value at
+  `constraints[i].terms[j]` / `constraints[i].rhs`. A client that counted these
+  errors or matched on those paths has to match the constraint path.
+- **Passing a `dict` to the Python API raises `TypeError`** instead of
+  `AttributeError`.
+- **MCP tools refuse arguments they do not declare.** A host or script that
+  passed extra arguments to an MCP tool now gets a tool error instead of
+  having them ignored.
+- **MCP `tools/list` carries less text.** A client that read the full field
+  descriptions from a tool's `inputSchema` / `outputSchema` in `tools/list`
+  should read `annealbridge://schema` (or `docs/output-format.md` for results)
+  instead; `validate_optimization_problem` and `recommend_backend` no longer
+  carry `$defs`.
+- **MCP server instructions no longer tell the agent to ask before a local
+  solve.** An agent that follows them now runs the recommended local backend
+  directly and says which one ran. The server's own behaviour is unchanged.
+- **`annealbridge-mcp` logs at `WARNING` by default.** To keep the previous
+  stderr output, add `--log-level info`.
+- **CLI: with `--json`, a document that does not fit the problem schema is
+  answered on stdout,** where it used to be reported on stderr with an empty
+  stdout. The exit code is still `2`. A script that read stderr for that case
+  has to read stdout.
+
+### Added
+
+- Top-level imports: `from annealbridge import OptimizationProblem,
+  OptimizationService, ExecutionPolicy, SolveResult, Solution, SolveError,
+  ProblemValidationResult, BackendRecommendationResult, CancelToken,
+  SolveCancelled, __version__`. Loaded on first access; `import annealbridge`
+  itself loads no submodule.
+- Warning `POSTPROCESS_RECOMMENDED`: raised when `solver.postprocess` is
+  `"none"`, the backend is not exhaustive, the problem has a hard constraint
+  and the wall-clock limit cut nothing, and the run is either `infeasible`
+  with candidates, or `success` with at least 20 samples of which 95% or more
+  are different assignments. Advisory only; nothing is switched on.
+- `annealbridge solve --nonzero` lists only the variables with a non-zero
+  value in the report and closes the listing with a count of the ones left
+  out. The default report still lists every variable, and `--json` is
+  unaffected.
+- `annealbridge-mcp --log-level {debug,info,warning,error}`, for both
+  transports.
+- MCP server instructions say how to read an `infeasible` result: check
+  `infeasibility_proven` first; unless it is `true`, a heuristic or remote
+  backend only failed to find a feasible solution this time and the agent
+  must not report "no solution".
+- MCP server instructions give a rule for `solver.postprocess`: set
+  `"repair_local_search"` when the backend is not exhaustive and the problem
+  has a hard constraint; leave it off on an exhaustive backend. The schema
+  default (`"none"`) is unchanged.
+
+### Changed
+
+- `NON_INTEGER_INEQUALITY` names the non-integer values and, when a common
+  multiplier of at most 1,000,000 exists, gives the multiplier and the scaled
+  coefficients and rhs (`0.6 x + 0.5 y <= 1` → multiply by 10 → `6, 5`, rhs
+  `10`); for a soft constraint it adds that the weight must be divided by the
+  multiplier squared, and for a hard constraint with integer coefficients that
+  the rhs can simply be rounded. The problem is never rewritten.
+- An `operator` of `<`, `>`, `!=` or `=` gets a rewrite hint after
+  `Input should be '==', '<=' or '>='` (`< n` → `<= n - 1`, `> n` →
+  `>= n + 1`, `=` → `==`; `!=` has no single-constraint form). The JSON schema
+  is unchanged.
+- A missing top-level `constraints` says to write `"constraints": []`; the
+  field stays required.
+- **MCP `tools/list` is about 60% smaller.** What a host receives before the
+  first call — every tool definition plus the server instructions — went from
+  about 168,000 characters to about 72,500. Only `solve_optimization`
+  publishes the problem schema now; `validate_optimization_problem` and
+  `recommend_backend` publish their `problem` parameter as a plain object that
+  points at it. Inside the published schemas each field description is cut to
+  its first sentence and the generated property titles are dropped; types,
+  enums, bounds, defaults, `required` and `additionalProperties` are
+  unchanged. The full schema with every description is still what the
+  `annealbridge://schema` resource, `annealbridge export-schema` and
+  `get_optimization_capabilities` with `include_schema: true` return. The
+  server validates the whole document exactly as before. A test holds the
+  total within 75,000 characters; see "Context cost" in `docs/mcp.md`.
+- **MCP tools refuse arguments they do not declare.** A call such as
+  `solve_optimization` with `"backend": "exact"` beside `problem` used to drop
+  the extra argument silently and solve on the document's own backend. All
+  four tools now answer with a tool error (`isError: true`) naming the
+  argument and, when it is a field of the problem document, where it belongs
+  (`problem.solver.backend`). The published input schemas carry
+  `additionalProperties: false`.
+- **MCP server instructions: no question before a local solve.** When the
+  user named no backend, the agent is now told to run the first usable entry
+  of `recommend_backend` without asking when it is a local backend, and to say
+  which backend ran, why, and whether optimality was proven. It asks first
+  only before a remote backend or when the user asked to compare or be
+  consulted. The server's own behaviour is unchanged: `recommend_backend`
+  advises and a backend is never substituted.
+- **`annealbridge-mcp` logs at `WARNING` by default.** The per-solve `INFO`
+  lines no longer reach stderr unless `--log-level info` is given.
+- With `--json`, `solve`, `validate` and `recommend` now answer a document
+  that does not fit the problem schema on stdout, with their own result model
+  (`status: "invalid_problem"` / `valid: false`, the result the MCP tools
+  return for the same document), and print nothing on stderr. The exit code is
+  still `2`. Unusable input, a bad option and invalid settings are unchanged:
+  one message on stderr, empty stdout.
+- The `solve` report lists variables in natural name order (`p0_s2` before
+  `p0_s10`), in the best solution and in an infeasible result's closest
+  candidate. `--json` keeps the order of the result model.
+- In the human-readable error and warning blocks, a recommended action shared
+  word for word by several entries is printed once, under the first of them.
+- `annealbridge --version`, `--help` and `example` no longer import the
+  models, the solvers, numpy or dimod, and start in about 0.3 s instead of
+  1.3 s.
+
+### Fixed
+
+- `OptimizationService.validate` / `recommend` / `solve`, `validate_problem`,
+  `validate_problem_full` and `expand_problem` raise `TypeError` naming
+  `OptimizationProblem.model_validate` when given something that is not an
+  `OptimizationProblem`.
+- `annealbridge-mcp --version` (and `annealbridge mcp --version`) prints the
+  version and exits `0` on an install without the `[mcp]` extra, adding one
+  stderr note that the server itself needs the extra. Every other argument
+  still exits `2` with the install hint.
+
+### Development
+
+- A default-parameter quality baseline
+  (`tests/scenarios/test_default_quality_baseline.py`): a 60-item knapsack, a
+  140-variable roster and an 8-city tour with verified optima, solved with and
+  without post-processing.
+- A test holds MCP `tools/list` plus the server instructions within 75,000
+  characters, and another checks in a subprocess that `annealbridge --version`
+  loads neither the solvers nor dimod.
+
 ## [0.5.0] - 2026-11-18
 
 ### Upgrade notes

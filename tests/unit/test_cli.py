@@ -422,7 +422,8 @@ class TestValidate:
         assert block[1].startswith("    recommended action: A field the problem schema")
         assert block[2:] == [
             "  [MISSING_FIELD] objective: Field required",
-            "  [MISSING_FIELD] constraints: Field required",
+            "  [MISSING_FIELD] constraints: Field required; "
+            'write "constraints": [] when the problem has none',
         ]
 
     def test_schema_error_never_echoes_the_submitted_value(self, tmp_path):

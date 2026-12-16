@@ -691,7 +691,11 @@ Things worth knowing before calling it:
   `validate_optimization_problem` gives for that backend (`SEED_IGNORED`,
   `PARAMETER_IGNORED`, `LARGE_INTEGER_RANGE`, `SOFT_WEIGHT_SMALL`, ...),
   followed by any warning raised during the run (`REMOTE_RETRIES_DISABLED`,
-  `POSTPROCESS_LIMIT_REACHED`, `WALL_CLOCK_LIMIT_REACHED`).
+  `POSTPROCESS_LIMIT_REACHED`, `POSTPROCESS_RECOMMENDED`,
+  `WALL_CLOCK_LIMIT_REACHED`). `POSTPROCESS_RECOMMENDED` is the one to act on
+  when an answer looks weak: the run showed no sign of convergence, or found
+  nothing feasible, with post-processing off (see
+  [Warning codes](errors.md#warning-codes)).
   Skipping `validate` therefore never hides them; only an `invalid_problem`
   result carries none. Read them before trusting an answer that looks weaker
   than expected — a wide integer range on a heuristic backend, for example,
