@@ -464,7 +464,11 @@ class TestExhaustiveBackends:
                 "constraints": [
                     *problem.constraints,
                     problem.constraints[0].model_copy(
-                        update={"id": "neither", "operator": "<=", "rhs": 0}
+                        # model_copy does not validate: rhs must already be
+                        # the float the field holds, an int here would be an
+                        # invalid model (and fails on Python 3.11, where int
+                        # has no is_integer()).
+                        update={"id": "neither", "operator": "<=", "rhs": 0.0}
                     ),
                 ]
             }
