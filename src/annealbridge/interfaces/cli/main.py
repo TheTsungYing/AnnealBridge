@@ -7,9 +7,10 @@ No optimization logic lives here (spec §45).
 
 import json
 import sys
+import time
 from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import TYPE_CHECKING, Annotated, Optional, TypeVar, get_args
+from typing import TYPE_CHECKING, Annotated, Any, Optional, TypeVar, get_args
 
 import typer
 
@@ -145,12 +146,14 @@ def _source_name(path: Path) -> str:
     return "<stdin>" if source == STDIN_ARGUMENT else source
 
 
-def _load_problem(path: Path) -> "OptimizationProblem":
-    """Load and parse a problem JSON file (``-`` for stdin), exiting with a
-    friendly error on failure."""
-    from annealbridge.interfaces.problem_input import parse_problem
-    from annealbridge.models import OptimizationProblem
+def _read_document(path: Path) -> Any:
+    """The JSON document a problem file holds (``-`` for stdin), not yet
+    checked against the problem schema.
 
+    A file that cannot be read, is not UTF-8 or is not JSON ends the process
+    with one stderr line and exit code 2, with or without ``--json``: there
+    is no document to report on, so there is no result to print.
+    """
     source = _source_name(path)
     if str(path) == STDIN_ARGUMENT:
         text = _read_stdin()
@@ -162,7 +165,7 @@ def _load_problem(path: Path) -> "OptimizationProblem":
             raise typer.Exit(code=2)
         text = _decode_utf8(data, source)
     try:
-        data = json.loads(text)
+        return json.loads(text)
     except json.JSONDecodeError as exc:
         typer.echo(f"Error: '{source}' is not valid JSON: {exc}", err=True)
         raise typer.Exit(code=2)
@@ -184,14 +187,29 @@ def _load_problem(path: Path) -> "OptimizationProblem":
             err=True,
         )
         raise typer.Exit(code=2)
-    parsed = parse_problem(data)
+
+
+def _report_schema_errors(path: Path, errors: Sequence["SolveError"]) -> None:
+    """Print the human-readable schema error report to stderr.
+
+    Schema errors (unknown field, missing field, wrong type) in the same
+    catalog vocabulary the MCP tools return them in, all at once.
+    """
+    lines = [f"Error: '{_source_name(path)}' is not a valid optimization problem."]
+    _render_errors(errors, lines, "Schema errors")
+    typer.echo("\n".join(lines), err=True)
+
+
+def _load_problem(path: Path) -> "OptimizationProblem":
+    """Load and parse a problem JSON file (``-`` for stdin), exiting with a
+    friendly error on failure."""
+    from annealbridge.interfaces.problem_input import parse_problem
+    from annealbridge.models import OptimizationProblem
+
+    parsed = parse_problem(_read_document(path))
     if isinstance(parsed, OptimizationProblem):
         return parsed
-    # Schema errors (unknown field, missing field, wrong type) in the same
-    # catalog vocabulary the MCP tools return them in, all at once.
-    lines = [f"Error: '{source}' is not a valid optimization problem."]
-    _render_errors(parsed, lines, "Schema errors")
-    typer.echo("\n".join(lines), err=True)
+    _report_schema_errors(path, parsed)
     raise typer.Exit(code=2)
 
 
@@ -415,6 +433,15 @@ WallClockLimitOption = Annotated[
 ResultT = TypeVar("ResultT", bound="BaseModel")
 
 
+def _problem_input():
+    """The module that builds the result for a document failing the schema,
+    shared with the MCP tools; imported on first use (see the import note
+    at the top of this file)."""
+    from annealbridge.interfaces import problem_input
+
+    return problem_input
+
+
 def _run(
     problem_file: Path,
     backend: Optional[str],
@@ -423,6 +450,7 @@ def _run(
     call: Callable[["OptimizationService", "OptimizationProblem"], ResultT],
     render: Callable[["OptimizationProblem", ResultT], str],
     failed: Callable[[ResultT], bool],
+    invalid: Callable[[list["SolveError"]], ResultT],
 ) -> None:
     """The shared body of ``solve``, ``validate`` and ``recommend``.
 
@@ -433,8 +461,26 @@ def _run(
     The result is printed as JSON or through the command's ``render``, and
     the process exits 1 when ``failed`` says so. No optimization logic
     lives here.
+
+    A document that does not fit the problem schema never reaches the
+    service and exits 2 either way. Without ``--json`` the schema errors are
+    reported on stderr; with it, stdout carries the command's own result
+    model built by ``invalid`` — the result the MCP tool returns for the
+    same document — and stderr stays empty. Every other exit 2 (unreadable
+    input, a bad option, invalid settings) has no result to print: it is one
+    stderr message and an empty stdout in both modes.
     """
-    problem = _load_problem(problem_file)
+    from annealbridge.interfaces.problem_input import parse_problem
+    from annealbridge.models import OptimizationProblem
+
+    parsed = parse_problem(_read_document(problem_file))
+    if not isinstance(parsed, OptimizationProblem):
+        if json_output:
+            _echo_json(invalid(parsed).model_dump_json(indent=2))
+        else:
+            _report_schema_errors(problem_file, parsed)
+        raise typer.Exit(code=2)
+    problem = parsed
     if backend is not None:
         problem = _override_backend(problem, backend)
     if wall_clock_limit is not None:
@@ -461,6 +507,9 @@ def solve(
     ] = False,
 ) -> None:
     """Solve an optimization problem loaded from a JSON file."""
+    # Read before anything else, like the MCP tool: a schema-error result
+    # reports the wall clock since the command started.
+    started = time.perf_counter()
     _run(
         problem_file,
         backend,
@@ -469,6 +518,7 @@ def solve(
         call=lambda service, problem: service.solve(problem),
         render=_render_human,
         failed=lambda result: result.status != "success",
+        invalid=lambda errors: _problem_input().invalid_solve_result(errors, started),
     )
 
 
@@ -514,6 +564,7 @@ def validate(
         call=lambda service, problem: service.validate(problem),
         render=_render_validation,
         failed=lambda result: not result.valid,
+        invalid=lambda errors: _problem_input().invalid_validation_result(errors),
     )
 
 
@@ -577,6 +628,7 @@ def recommend(
         call=lambda service, problem: service.recommend(problem),
         render=_render_recommendation,
         failed=lambda result: not result.valid,
+        invalid=lambda errors: _problem_input().invalid_recommendation_result(errors),
     )
 
 

@@ -589,7 +589,9 @@ suits you; a hand-written host configuration is shorter with
 | `1` | A domain answer that is not success: a non-`success` `SolveResult` (including `infeasible`), an invalid problem from `validate` / `recommend`, or a document `expand` cannot expand |
 | `2` | The command could not run at all |
 
-Exit `2` covers five distinct situations, and all five print to stderr:
+Exit `2` covers five distinct situations. All five print to stderr and leave
+stdout empty, with one exception: a document that does not fit the problem
+schema, under `--json`, is answered on stdout (described below).
 
 - **The input file (or stdin) cannot be used** — unreadable, not valid UTF-8
   (see [The problem file](#the-problem-file)), not valid JSON
@@ -606,8 +608,7 @@ Exit `2` covers five distinct situations, and all five print to stderr:
   each as `[CODE] path: message` with the same `UNKNOWN_FIELD`,
   `MISSING_FIELD` and `INVALID_FIELD_VALUE` codes the MCP tools return, and
   its recommended action (see [Schema errors](errors.md#schema-errors)).
-  The message never echoes the submitted value, and with `--json` stdout
-  stays empty:
+  The message never echoes the submitted value:
 
   ```console
   $ annealbridge validate broken.json
@@ -622,8 +623,37 @@ Exit `2` covers five distinct situations, and all five print to stderr:
       recommended action: The field is not part of the problem schema and unknown fields are never ignored; ...
   ```
 
+  With `--json`, `solve`, `validate` and `recommend` print the same errors
+  as their own result model on stdout instead, and nothing on stderr: a
+  `SolveResult` with `status: "invalid_problem"` from `solve`, a result with
+  `valid: false` from `validate` and `recommend`. It is the result the MCP
+  tool returns for the same document, and the exit code is still `2`:
+
+  ```console
+  $ annealbridge validate broken.json --json
+  {
+    "valid": false,
+    "errors": [
+      {
+        "code": "MISSING_FIELD",
+        "path": "objective",
+        "message": "Field required",
+        "retryable": false,
+        "recommended_action": "A field the problem schema requires is absent; add it at the reported path (...)"
+      },
+      ...
+    ],
+    "warnings": [],
+    "estimated_compiled_variables": null,
+    "objective_scale": null,
+    "model_type": null
+  }
+  ```
+
   Semantic errors (an undeclared variable, say) are reported, with exit `1`,
-  once the document fits the schema.
+  once the document fits the schema. A `SolveResult` with
+  `status: "invalid_problem"` can therefore come with either code: `2` when
+  the document did not fit the schema, `1` when the validator rejected it.
 
 - **`--backend` names a backend that does not exist** (`solve` and `validate`
   only):
@@ -649,6 +679,12 @@ Exit `2` covers five distinct situations, and all five print to stderr:
 Note the difference between exit `1` and exit `2`: an *infeasible* problem, or
 one the validator rejects, is a legitimate answer about your problem and exits
 `1`. Exit `2` means the request never reached the optimizer.
+
+For a script reading `--json`: stdout holds either nothing or exactly one JSON
+document. The schema-error result above is the only JSON printed with exit
+`2`; every other exit `2` — unusable input, a bad option, invalid settings —
+has no result to print, with or without `--json`, so stdout is empty and the
+reason is the message on stderr.
 
 ## The same code path as MCP
 

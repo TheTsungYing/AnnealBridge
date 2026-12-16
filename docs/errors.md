@@ -264,8 +264,7 @@ SDK refuses it before the tool runs, so it comes back as a plain SDK tool error
 
 On the CLI, `solve`, `validate` and `recommend` exit `2` and print the schema
 errors to stderr in the same `[CODE] path: message` layout as every other error
-block, each followed by its recommended action; with `--json`, stdout stays
-empty:
+block, each followed by its recommended action:
 
 ```console
 $ annealbridge validate broken.json
@@ -279,6 +278,10 @@ Schema errors (3):
   [UNKNOWN_FIELD] foo: unknown field, not in the problem schema
     recommended action: The field is not part of the problem schema and unknown fields are never ignored; ...
 ```
+
+With `--json` they print the same errors as their own result model on stdout
+instead — the result the MCP tool returns for the same document — and nothing
+on stderr, still with exit `2` (see [Exit codes](cli.md#exit-codes)).
 
 ## Warning codes
 

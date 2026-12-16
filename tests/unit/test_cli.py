@@ -2,6 +2,7 @@
 
 import json
 import re
+import time
 from importlib import metadata
 
 import pytest
@@ -11,6 +12,12 @@ import annealbridge.interfaces.capabilities as capabilities_module
 import annealbridge.interfaces.composition as composition_module
 from annealbridge.interfaces.cli.main import _render_human, app
 from annealbridge.interfaces.composition import build_state_from_policy
+from annealbridge.interfaces.problem_input import (
+    invalid_recommendation_result,
+    invalid_solve_result,
+    invalid_validation_result,
+    parse_problem,
+)
 from annealbridge.models import (
     AvailabilityStatus,
     ClosestCandidate,
@@ -421,9 +428,13 @@ class TestValidate:
         )
 
     @pytest.mark.parametrize("command", ["validate", "solve", "recommend"])
-    def test_json_mode_keeps_stdout_empty_on_a_schema_error(self, tmp_path, command):
-        # Deliberately unchanged: a document that does not load is a usage
-        # error (exit 2, report on stderr), not a JSON result on stdout.
+    def test_json_mode_prints_the_result_model_on_a_schema_error(
+        self, tmp_path, command
+    ):
+        # With --json a document that does not fit the schema is answered on
+        # stdout with the command's own result model, built by the function
+        # the MCP tool uses for the same document, and nothing on stderr.
+        # The exit code stays 2, as without --json.
         path = tmp_path / "unknown_field.json"
         problem = json.loads(
             (EXAMPLES_DIR / "knapsack.json").read_text(encoding="utf-8-sig")
@@ -434,8 +445,97 @@ class TestValidate:
         result = runner.invoke(app, [command, str(path), "--json"])
 
         assert result.exit_code == 2
+        assert result.stderr == ""
+        payload = json.loads(result.stdout)
+        errors = parse_problem(problem)
+        assert [(error.code, error.path) for error in errors] == [
+            ("UNKNOWN_FIELD", "foo")
+        ]
+        expected = {
+            "validate": lambda: invalid_validation_result(errors),
+            "recommend": lambda: invalid_recommendation_result(errors),
+            "solve": lambda: invalid_solve_result(errors, time.perf_counter()),
+        }[command]().model_dump(mode="json")
+        if command == "solve":
+            # The one field that is a measurement, not a function of the input.
+            assert payload.pop("elapsed_ms") >= 0
+            del expected["elapsed_ms"]
+            assert payload["status"] == "invalid_problem"
+        else:
+            assert payload["valid"] is False
+        assert payload == expected
+
+    @pytest.mark.parametrize("command", ["validate", "solve", "recommend"])
+    def test_json_mode_reports_every_schema_error(self, tmp_path, command):
+        """The reproduction from the 2026-12-15 user test report: three
+        missing fields come back as three structured errors, not as text."""
+        path = tmp_path / "missing_fields.json"
+        path.write_text('{"version":"1.0","variables":[{"name":"a","type":"binary"}]}')
+
+        result = runner.invoke(app, [command, str(path), "--json"])
+
+        assert result.exit_code == 2
+        assert result.stderr == ""
+        payload = json.loads(result.stdout)
+        assert [(error["code"], error["path"]) for error in payload["errors"]] == [
+            ("MISSING_FIELD", "name"),
+            ("MISSING_FIELD", "objective"),
+            ("MISSING_FIELD", "constraints"),
+        ]
+        assert all(error["recommended_action"] for error in payload["errors"])
+
+    @pytest.mark.parametrize("command", ["validate", "solve", "recommend"])
+    def test_json_mode_schema_error_wins_over_a_bad_backend_option(
+        self, tmp_path, command
+    ):
+        # The document is checked before any option is applied, in both modes.
+        path = tmp_path / "missing_fields.json"
+        path.write_text('{"version":"1.0","variables":[]}')
+        options = [] if command == "recommend" else ["--backend", "nope"]
+
+        result = runner.invoke(app, [command, str(path), "--json", *options])
+
+        assert result.exit_code == 2
+        assert result.stderr == ""
+        assert json.loads(result.stdout)["errors"]
+
+    @pytest.mark.parametrize("command", ["validate", "solve", "recommend"])
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            (None, "cannot read"),
+            (b'{"version": ', "is not valid JSON"),
+            (b"\xff\xfe{\x00}\x00", "is not valid UTF-8"),
+        ],
+        ids=["missing-file", "invalid-json", "not-utf8"],
+    )
+    def test_json_mode_keeps_stdout_empty_when_there_is_no_document(
+        self, tmp_path, command, content, expected
+    ):
+        # Unchanged by --json: with no document to report on there is no
+        # result model to print, so it is one stderr line and exit 2.
+        path = tmp_path / "input.json"
+        if content is not None:
+            path.write_bytes(content)
+
+        result = runner.invoke(app, [command, str(path), "--json"])
+
+        assert result.exit_code == 2
         assert result.stdout == ""
-        assert "[UNKNOWN_FIELD] foo:" in _output(result)
+        assert result.stderr.startswith("Error: ")
+        assert expected in result.stderr
+        assert len(result.stderr.splitlines()) == 1
+
+    @pytest.mark.parametrize("command", ["validate", "solve"])
+    def test_json_mode_keeps_stdout_empty_on_an_unknown_backend(self, command):
+        result = runner.invoke(
+            app,
+            [command, str(EXAMPLES_DIR / "knapsack.json"), "--json", "--backend", "nope"],
+        )
+
+        assert result.exit_code == 2
+        assert result.stdout == ""
+        assert result.stderr.startswith("Error: unknown backend 'nope'")
 
     def test_unknown_backend_override_exits_2(self):
         result = runner.invoke(
@@ -784,6 +884,27 @@ class TestInvalidSettings:
         assert "ANNEALBRIDGE_MAX_CONCURRENT_SOLVES" in text
         assert "Traceback" not in text
         assert result.exception is None or isinstance(result.exception, SystemExit)
+
+    @pytest.mark.parametrize(
+        "args",
+        [
+            ["capabilities", "--json"],
+            ["solve", str(EXAMPLES_DIR / "knapsack.json"), "--json"],
+            ["validate", str(EXAMPLES_DIR / "knapsack.json"), "--json"],
+            ["recommend", str(EXAMPLES_DIR / "knapsack.json"), "--json"],
+        ],
+        ids=["capabilities", "solve", "validate", "recommend"],
+    )
+    def test_json_mode_keeps_stdout_empty(self, monkeypatch, args):
+        # Unchanged by --json: invalid settings are not a result about the
+        # problem, so the message stays on stderr and stdout carries nothing.
+        monkeypatch.setenv("ANNEALBRIDGE_MAX_CONCURRENT_SOLVES", "-1")
+
+        result = runner.invoke(app, args)
+
+        assert result.exit_code == 2
+        assert result.stdout == ""
+        assert result.stderr.startswith("Error: Invalid server settings")
 
     def test_export_schema_does_not_need_settings(self, monkeypatch):
         monkeypatch.setenv("ANNEALBRIDGE_MAX_CONCURRENT_SOLVES", "-1")
