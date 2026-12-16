@@ -354,7 +354,9 @@ async def solve_optimization(
     and right-hand sides. Soft constraint weights are in objective units.
     Leave solver.penalty_multiplier at its default unless a previous result
     was infeasible on a remote backend; hard constraint penalties are managed
-    by the server.
+    by the server. On a backend that is not exhaustive, set
+    solver.postprocess to "repair_local_search" when the problem has a hard
+    constraint; an exhaustive backend ignores it with a warning.
 
     Call validate_optimization_problem first when planning to use a remote
     backend or when the problem is large; on a local backend an invalid

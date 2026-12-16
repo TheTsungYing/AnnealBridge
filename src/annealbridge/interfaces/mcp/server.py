@@ -204,11 +204,16 @@ Rules a first document most often breaks:
   hard constraints must not carry one.
 - Leave solver.penalty_multiplier at its default: hard-constraint penalties
   are managed by the server.
-- solver.postprocess is off ("none") by default. "repair_local_search"
+- solver.postprocess is off ("none") by default. Set it to
+  "repair_local_search" when the backend you run is not exhaustive (any
+  heuristic or remote backend) and the problem has a hard constraint: it
   repairs and locally improves the best few samples on this server's CPU,
-  which often helps a heuristic backend whose samples are infeasible or far
-  from optimal, at some extra solve time; every such solution is
-  re-validated and marked by its source field.
+  at some extra solve time and no vendor quota, and every such solution is
+  re-validated and marked by its source field. Leave it off on an exhaustive
+  backend (its recommend_backend reasons carry an R_EXACT_ code), which
+  ignores it with a PARAMETER_IGNORED warning. If a very large problem is
+  then refused with POSTPROCESS_LIMIT, set it back to "none" and solve
+  again.
 
 Templates ("version": "1.3"), for a problem too large or too regular to list
 entry by entry (every city at every tour position, every person on every
