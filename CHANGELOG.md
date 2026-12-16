@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-16
+
 ### Upgrade notes
 
 Read these before upgrading an existing installation or client; each is
@@ -40,6 +42,10 @@ are unchanged.
   answered on stdout,** where it used to be reported on stderr with an empty
   stdout. The exit code is still `2`. A script that read stderr for that case
   has to read stdout.
+- **An MCP server started with `uvx` does not upgrade on its own.** `uvx`
+  keeps the environment it resolved on its first run: run
+  `uv cache clean annealbridge`, restart the host, and check with
+  `annealbridge-mcp --version`. See Upgrading in `docs/mcp.md`.
 
 ### Added
 
@@ -1580,7 +1586,8 @@ First public release.
   truncated to `solver.top_k`. The previous wording ("how many satisfied
   every hard constraint") read as a count of raw solver rows.
 
-[Unreleased]: https://github.com/TheTsungYing/AnnealBridge/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/TheTsungYing/AnnealBridge/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/TheTsungYing/AnnealBridge/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/TheTsungYing/AnnealBridge/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/TheTsungYing/AnnealBridge/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/TheTsungYing/AnnealBridge/compare/v0.2.1...v0.3.0

@@ -363,7 +363,7 @@ number of characters of each tool definition serialised to JSON (by alias,
 the number of characters of the instructions text. They are not a
 measurement of what any particular host puts in the model's context.
 
-| | 0.5.0 | Now |
+| | 0.5.0 | 0.6.0 |
 | --- | ---: | ---: |
 | `tools/list` | 159,666 | 62,794 |
 | Instructions | 8,315 | 9,692 |
