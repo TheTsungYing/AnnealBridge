@@ -231,8 +231,10 @@ fields the problem JSON schema declares — an unknown field is rejected, never
 ignored.
 
 Tools: if the user named a backend, write it into solver.backend; otherwise
-call recommend_backend and follow the server instructions on when to present
-the top entries and ask which to run. On a local backend you may call
+call recommend_backend and run its first usable entry without asking when
+that is a local backend. Ask first only before a remote backend, which spends
+vendor quota, or when the user wants to compare backends or be consulted. On
+a local backend you may call
 solve_optimization directly — an invalid document comes back as
 invalid_problem with every error and a recommended_action, so fix it and solve
 again. Before a remote backend, or when the problem is large, call

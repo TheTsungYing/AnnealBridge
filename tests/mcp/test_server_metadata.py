@@ -53,6 +53,33 @@ async def test_instructions_reach_the_client():
     assert "annealbridge://schema" in instructions
 
 
+def test_backend_choice_runs_the_first_usable_local_entry_without_asking():
+    """Asking which backend to run before every solve was a round trip the
+    user never asked for: a small knapsack alone has four usable local
+    backends. The agent now runs the first usable local one and reports it;
+    a question is kept for the cases where the choice costs the user
+    something or the user wanted a say."""
+    text = server.SERVER_INSTRUCTIONS
+    section = " ".join(
+        text.split("Choosing solver.backend:")[1]
+        .split('Reading an "infeasible" result:')[0]
+        .split()
+    )
+
+    assert "If the user named a backend, use it; it is never substituted." in section
+    assert (
+        "when its first usable entry is a local backend, run that one without asking"
+        in section
+    )
+    assert "which backend ran and why" in section
+    assert "optimality_proven" in section
+    asking = section.split("Ask the user first only when")[1]
+    assert "remote one, which spends vendor quota" in asking
+    assert "asked to compare backends or to be consulted" in asking
+    # The old rule, which asked whenever several local backends were usable.
+    assert "more than one local backend" not in section
+
+
 async def test_instructions_say_how_to_read_an_infeasible_result():
     """A heuristic backend's "infeasible" is "not found", not "none exists".
 

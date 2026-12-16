@@ -132,9 +132,10 @@ backend list or the full schema.
 
 The wording is the agent's; the numbers are the tool result. Another tool,
 `recommend_backend`, ranks the backends for a problem and is advisory only;
-when you did not name a backend and more than one local backend fits, the
-server instructions tell the agent to show the top entries and ask which to
-run rather than to decide for you.
+when you did not name a backend, the server instructions tell the agent to
+run the first usable local one and say which it used and why, and to ask you
+first only before a remote backend that spends quota or when you asked to
+compare.
 
 If your host lists prompts in its input menu, three of them — `pick_subset`,
 `assign` and `schedule_shifts` — walk the agent from your own sentence to a

@@ -361,8 +361,9 @@ async def solve_optimization(
     document comes back as status invalid_problem with every error at once
     (code, path and recommended_action; UNKNOWN_FIELD for a field the schema
     does not declare, which is never ignored), so solving directly spends
-    nothing. Use recommend_backend to compare backends; the choice remains
-    yours and is written into problem.solver.backend.
+    nothing. When the user named no backend, call recommend_backend and run
+    its first usable entry; the choice remains yours and is written into
+    problem.solver.backend.
 
     Returns ranked feasible solutions with per-constraint evaluations, or a
     structured error with a recommended_action. When the status is infeasible,
@@ -376,7 +377,8 @@ async def solve_optimization(
     validate_optimization_problem gives for this backend followed by any
     raised during the run; read them before trusting a weaker answer than
     expected. If the user did not name a backend, say in the answer which
-    backend ran and why.
+    backend ran and why, and whether the result is the proven optimum
+    (optimality_proven).
     """
     started = time.perf_counter()
     # Parsed on a worker thread of its own, before the state is touched, so

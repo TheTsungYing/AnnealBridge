@@ -153,3 +153,17 @@ async def test_the_guidance_names_the_tools_and_no_configuration_value(name):
     # Same rule as the server instructions and recommended_action: no
     # setting, no limit, nothing that goes stale when a value changes.
     assert "ANNEALBRIDGE_" not in text
+
+
+@pytest.mark.parametrize("name", PROMPT_NAMES)
+async def test_the_guidance_runs_the_recommended_local_backend_without_asking(name):
+    """Same rule as the server instructions' "Choosing solver.backend"."""
+    text = " ".join((await _prompt_text(name)).split())
+
+    assert (
+        "call recommend_backend and run its first usable entry without asking "
+        "when that is a local backend"
+    ) in text
+    assert "Ask first only before a remote backend" in text
+    assert "ask which to run" not in text
+    assert "that optimality was proven" in text

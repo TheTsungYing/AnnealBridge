@@ -85,8 +85,9 @@ EXAMPLE_PROBLEM: dict = {
 # with what only the whole server can say: the everyday requests the server
 # is for, when each tool is worth a call — a local backend can be solved
 # directly, a remote one or a large problem is validated first — how to turn
-# a recommendation into the one backend the request carries, including when
-# to put that choice to the user instead of deciding alone, how to read an
+# a recommendation into the one backend the request carries, which is to
+# run the first usable local one and to ask only before a remote one or when
+# the user wants a say, how to read an
 # "infeasible" result without overstating it, the rules a first document
 # most often breaks, how a large regular problem is written
 # as schema 1.3 templates, and one complete example. Like every
@@ -149,15 +150,18 @@ complete example documents.
 
 Choosing solver.backend:
 - If the user named a backend, use it; it is never substituted.
-- Otherwise call recommend_backend and read the reasons: an exhaustive
-  backend that fits proves optimality; among local heuristics,
-  R_DENSE_STRENGTH marks one that reaches the same energy faster on this
-  problem's shape and R_PENALTY_WEAKNESS one with a lower hit rate on it.
-  Local backends are free; remote ones spend quota and need credentials.
-- When more than one local backend is usable and the user did not ask for
-  an answer without being consulted, present the top entries with one-line
-  reasons and ask which to run. Otherwise run the first usable entry and
-  say in the answer which backend ran and why.
+- Otherwise call recommend_backend and, when its first usable entry is a
+  local backend, run that one without asking: local backends are free. The
+  reasons say why it leads: an exhaustive backend that fits proves
+  optimality; among local heuristics, R_DENSE_STRENGTH marks one that
+  reaches the same energy faster on this problem's shape and
+  R_PENALTY_WEAKNESS one with a lower hit rate on it. Say in the answer
+  which backend ran and why, and whether the result is the proven optimum
+  (optimality_proven).
+- Ask the user first only when the backend to run is a remote one, which
+  spends vendor quota and needs credentials, or when the user asked to
+  compare backends or to be consulted: then present the top entries with
+  one-line reasons and ask which to run.
 
 Reading an "infeasible" result:
 - status "infeasible" alone does not mean the problem has no solution. Read

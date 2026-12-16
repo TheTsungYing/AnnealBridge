@@ -120,9 +120,9 @@ claude mcp add annealbridge -- uvx --from "annealbridge[mcp]" annealbridge-mcp
 > 與 B 加 C（15，9 公斤）。這是已證明的最佳解。
 
 措辭是 agent 的，數字來自工具結果。另一個工具 `recommend_backend` 會針對
-問題把 backend 排名，僅供參考；若你沒有指名 backend 而且有多個本機 backend
-可用，server instructions 會要求 agent 先列出排在前面的選項並請你決定，而不
-是自行選定。
+問題把 backend 排名，僅供參考；若你沒有指名 backend，server instructions 會
+要求 agent 直接使用排名第一且可用的本機 backend，並在答案中說明用了哪一個、
+為什麼；只有要動用會花額度的遠端 backend，或你要求比較時，才會先詢問你。
 
 如果你的 host 會在輸入選單列出 prompts，其中三個──`pick_subset`、`assign`
 與 `schedule_shifts`──各自帶著 agent 把你自己的句子寫成一種日常請求類型的
