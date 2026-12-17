@@ -13,7 +13,7 @@ the run; as the pump passes the bifurcation point each oscillator falls into
 * ``discrete`` (dSB) -- the force uses the *signs* of the positions, from the
   same paper, and the default here: on dense +-1 SK instances at 200 and
   1000 variables it reached the same best energy as simulated annealing and
-  tabu search in a quarter to a twelfth of their time, where bSB stayed a few
+  tabu search in a third to an eighth of their time, where bSB stayed a few
   units short.
 
 Unlike simulated annealing and tabu search, one SB step updates *every*

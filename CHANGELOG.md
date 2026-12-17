@@ -7,6 +7,37 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+Both changes are internal: for the same request the compiled model and the
+samples are bit for bit the ones 0.6.0 produced, and no field, code or
+setting changes. Timings were measured on an Intel Core i5-12500 with
+OpenBLAS, before and after on the same machine.
+
+- **The BQM compiler no longer adds penalty terms to a Python dict one
+  interaction at a time.** Contributions are gathered in arrival order and
+  merged with a stable sort, and a hard constraint over 16 or more compiled
+  variables builds its pairs as numpy arrays. On a problem with 400 integer
+  variables (bounds 0..7) and five hard constraints over all of them (1,255
+  compiled variables, 785,675 interactions) one compile drops from 1.9 s to
+  0.26 s, a cost every penalty retry pays again. The compiled model is the
+  same down to the variable order, the interaction order, every bias and the
+  offset. Working memory follows the final interaction count and the widest
+  constraint, not the number of constraints. Problems whose constraints are
+  all narrow compile as fast as before.
+- **`simulated_bifurcation` on the `cpu` device runs its integration loop in
+  place**: the same operations in the same order, written into buffers
+  allocated once per batch instead of new arrays on every step. The solve is
+  1.1 to 2.5 times faster, the most at many reads — on dense ±1 SK instances
+  with 1000 steps, dSB at 1000 variables and 100 reads goes from 1.7 s to
+  1.2 s (bSB from 1.0 s to 0.9 s), and dSB at 400 variables and 1000 reads
+  from 10 s to 4 s. The per-batch state memory at 10 000 variables and 1024
+  reads peaks at 166 MiB instead of 244 MiB (dSB) or 205 MiB (bSB). The
+  `cuda` device runs the previous loop, unchanged. In `docs/backends.md` the
+  per-step costs and the `cpu` column of the GPU table are re-measured; the
+  table comparing the three local heuristics still shows the timings
+  recorded when the backend was added.
+
 ## [0.6.0] - 2026-12-16
 
 ### Upgrade notes

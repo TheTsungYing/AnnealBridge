@@ -22,9 +22,12 @@ expansion cores live here (2026-09-09 review F-13a / F-13e):
   quadratic term on both paths.
 * :func:`expand_square` expands ``weight * (sum(a_v * v) + constant)**2``
   in the exact floating-point order the BQM penalty terms have always
-  used (pinned bit for bit by the 3a golden test); the BQM compiler's
-  penalty terms and the CQM path's :func:`expand_square_qm` (3b §15.3)
-  are both thin adapters over it, so the two paths cannot drift.
+  used (pinned bit for bit by the 3a golden test). The CQM path's
+  :func:`expand_square_qm` (3b §15.3) is a thin adapter over it; the BQM
+  compiler's penalty terms use it directly for a narrow term and build
+  the pairs of a wide one as arrays with the same arithmetic, held to it
+  bit for bit by ``tests/unit/test_bqm_accumulation_reference.py``, so
+  the two paths cannot drift.
 
 The only difference between the paths is whether a self-product ``v * v``
 folds into a linear term (a bit, since ``b * b == b``) or stays quadratic
