@@ -1022,6 +1022,19 @@ class TestAccumulatorAgainstFrozen:
         production.merge()
         assert production._biases.tobytes() == np.array([-0.0, 0.0]).tobytes()
 
+    def test_empty_block_adds_nothing(self):
+        production = _BiasAccumulator()
+        for name in ("a", "b"):
+            production.add_variable(name)
+        empty = np.empty(0, dtype=np.int64)
+        production.add_quadratic_block(empty, empty, np.empty(0, dtype=np.float64))
+        production.merge()
+        assert production.to_bqm().num_interactions == 0
+        production.add_quadratic("a", "b", 0.3)
+        production.add_quadratic_block(empty, empty, np.empty(0, dtype=np.float64))
+        production.add_quadratic("b", "a", 0.1)
+        assert production.to_bqm().get_quadratic("a", "b") == 0.3 + 0.1
+
     def test_block_self_interaction_is_rejected_like_the_scalar_path(self):
         names = tuple(f"x{index}" for index in range(20))
         duplicated = (*names[:7], "x3", *names[7:])

@@ -63,9 +63,10 @@ _BLOCK_MIN_TERMS = 16
 # exceeds that bound plus one constraint's pairs: the working memory of a
 # compile follows the final interaction count and the widest constraint,
 # not the number of constraints, however many of them cover the same
-# pairs. The factor keeps the merges amortised (each one sorts at most
-# ``1 + 1 / _MERGE_FACTOR`` times what arrived since the last); the floor
-# keeps a small model to a single merge.
+# pairs. The factor keeps the merges amortised (a merge triggered by the
+# bound sorts at most ``1 + 1 / _MERGE_FACTOR`` times what arrived since
+# the last one; only the final merge of :meth:`_BiasAccumulator.to_bqm`
+# runs below the bound); the floor keeps a small model to a single merge.
 _MERGE_FLOOR = 1 << 16
 _MERGE_FACTOR = 2
 
@@ -153,8 +154,11 @@ class _BiasAccumulator:
         ``biases`` is ``float64``. The contributions count as arriving in
         array order, after everything added so far, exactly as that many
         :meth:`add_quadratic` calls would. ``biases`` is kept, not copied:
-        the caller must not write to it afterwards.
+        the caller must not write to it afterwards. An empty block adds
+        nothing.
         """
+        if len(first) == 0:
+            return
         same = first == second
         if same.any():
             name = self._order[int(first[int(np.argmax(same))])]
