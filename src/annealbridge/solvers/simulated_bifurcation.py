@@ -13,7 +13,7 @@ the run; as the pump passes the bifurcation point each oscillator falls into
 * ``discrete`` (dSB) -- the force uses the *signs* of the positions, from the
   same paper, and the default here: on dense +-1 SK instances at 200 and
   1000 variables it reached the same best energy as simulated annealing and
-  tabu search in a third to an eighth of their time, where bSB stayed a few
+  tabu search in a quarter to a twelfth of their time, where bSB stayed a few
   units short.
 
 Unlike simulated annealing and tabu search, one SB step updates *every*
@@ -76,14 +76,19 @@ _SEED_LIMIT = 2**32
 
 # Reads (SB "agents") are simulated in batches of this many columns of the
 # state matrix, one batch after another, to bound the state memory no
-# matter how many reads are asked: per batch, the positions, momenta, the
-# force product and the wall mask, ``N x AGENTS_PER_BATCH`` each in single
-# precision (a few hundred MB at 10 000 variables), plus the float64 draw
-# the initial positions come from. It is *not* a thread fan-out (see the
-# module docstring). The batch layout and every batch's initial state are a
-# function of ``(num_reads, seed)`` alone, so the constant is part of the
-# reproducibility contract: changing it may change results, exactly like the
-# shard size of the other local backends.
+# matter how many reads are asked. Per batch on the numpy path: the
+# positions, the momenta, the force product and one scratch array,
+# ``N x AGENTS_PER_BATCH`` each in single precision, plus the one-byte wall
+# mask -- four and a quarter state arrays, about 175 MB at 10 000
+# variables, allocated once per batch and reused by every step. The torch
+# path builds its intermediates anew on every step instead and peaks at
+# about six such arrays in the discrete mode (five in the ballistic one).
+# On both, the float64 draw the initial positions come from (two more
+# state arrays) is held only until the batch starts. It is *not* a thread
+# fan-out (see the module docstring). The batch layout and every batch's
+# initial state are a function of ``(num_reads, seed)`` alone, so the
+# constant is part of the reproducibility contract: changing it may change
+# results, exactly like the shard size of the other local backends.
 AGENTS_PER_BATCH = 1024
 
 # The dynamics' fixed constants, the paper's choices; none is a user
@@ -539,10 +544,8 @@ def _run(
 ) -> Any:
     """The SB dynamics, in place on ``x`` / ``y`` (``N x reads``).
 
-    ``xp`` is the array module -- ``numpy`` or ``torch`` -- and everything
-    used here (``sign``, ``abs``, ``matmul``, arithmetic, boolean indexing)
-    has the same name and meaning in both, which is what lets one routine
-    serve both devices. Per step, with pump ``a = a0 * k / steps``::
+    ``xp`` is the array module the state lives on -- ``numpy`` or ``torch``.
+    Per step, with pump ``a = a0 * k / steps``::
 
         z  = sign(x) if discrete else x
         y += (-(a0 - a) * x + c0 * (J @ z - h)) * dt
@@ -552,6 +555,39 @@ def _run(
     (the symplectic Euler scheme of Goto et al. 2021, their eqs. 3-4 with
     the wall condition). Returns ``x``, or None when ``should_stop`` said
     stop after a step, before the schedule ended.
+
+    Two loops implement it. ``_run_generic`` is the one written against the
+    names numpy and torch share, and is what torch runs. On numpy that loop
+    spends more time allocating its per-step intermediates and gathering
+    through the wall mask than in the matrix product, so numpy arrays go to
+    ``_run_numpy``: the same operations in the same order, written into
+    buffers allocated once. The two are bit-identical on numpy arrays --
+    ``x``, ``y``, and when ``should_stop`` is asked -- which the tests pin
+    by running both, so the choice is not part of the reproducibility
+    contract and is made on the array module alone, never on the data.
+    """
+    if xp is np:
+        return _run_numpy(couplings, field, x, y, steps, c0, discrete, should_stop)
+    return _run_generic(xp, couplings, field, x, y, steps, c0, discrete, should_stop)
+
+
+def _run_generic(
+    xp: Any,
+    couplings: Any,
+    field: Any,
+    x: Any,
+    y: Any,
+    steps: int,
+    c0: float,
+    discrete: bool,
+    should_stop: Callable[[], bool] | None = None,
+) -> Any:
+    """The dynamics of ``_run`` for any array module: the torch path, and
+    the reference the numpy path is held to.
+
+    Everything used here (``sign``, ``abs``, ``matmul``, arithmetic, boolean
+    indexing) has the same name and meaning in ``numpy`` and ``torch``,
+    which is what lets one routine serve both.
 
     On the torch path the boolean-mask indexing below makes every step wait
     for the device, so at most the current step's kernels are still queued
@@ -568,4 +604,66 @@ def _run(
         outside = xp.abs(x) > 1
         x[outside] = xp.sign(x[outside])
         y[outside] = 0
+    return x
+
+
+def _run_numpy(
+    couplings: np.ndarray,
+    field: np.ndarray,
+    x: np.ndarray,
+    y: np.ndarray,
+    steps: int,
+    c0: float,
+    discrete: bool,
+    should_stop: Callable[[], bool] | None = None,
+) -> np.ndarray | None:
+    """The dynamics of ``_run`` on numpy arrays, without per-step
+    allocations: bit-identical to ``_run_generic`` and measured 1.1 to 3
+    times faster, the most at many reads.
+
+    Every line is one operation of ``_run_generic``'s step, in the same
+    order and on the same operands, with its result written into a buffer
+    instead of a new array. What must stay as it is for the bits to match:
+
+    * the scalars are Python floats (``c0`` included), so they are cast to
+      single precision exactly as in the generic expressions; a numpy
+      float64 scalar would promote the result instead (NEP 50);
+    * the products by ``_DT`` and ``_A0 * _DT`` are kept although both are
+      1.0 today, so the loop stays a transcription of the formula;
+    * ``sign`` is ``numpy.sign``, not ``copysign``: a position that is
+      exactly zero contributes no force;
+    * the wall is ``clip``, which equals ``sign(x)`` wherever ``|x| > 1``,
+      leaves every other position as it is and keeps a NaN a NaN, so a
+      non-finite state still reaches the check in ``_sample``;
+    * the momenta are reset with ``copyto(..., where=)``. Multiplying by
+      the inverted mask would leave ``-0.0`` where the momentum was
+      negative.
+
+    The scratch array holds ``sign(x)`` only until the matrix product has
+    read it, then every later intermediate of the step.
+    """
+    force = np.empty_like(x)
+    scratch = np.empty_like(x)
+    outside = np.empty(x.shape, dtype=np.bool_)
+    for step in range(steps):
+        if should_stop is not None and step and should_stop():
+            return None
+        pump = _A0 * step / steps
+        if discrete:
+            np.sign(x, out=scratch)
+            np.matmul(couplings, scratch, out=force)
+        else:
+            np.matmul(couplings, x, out=force)
+        np.subtract(force, field, out=force)
+        np.multiply(force, c0, out=force)
+        np.multiply(x, -(_A0 - pump), out=scratch)
+        np.add(scratch, force, out=scratch)
+        np.multiply(scratch, _DT, out=scratch)
+        np.add(y, scratch, out=y)
+        np.multiply(y, _A0 * _DT, out=scratch)
+        np.add(x, scratch, out=x)
+        np.abs(x, out=scratch)
+        np.greater(scratch, 1, out=outside)
+        np.clip(x, -1.0, 1.0, out=x)
+        np.copyto(y, 0, where=outside)
     return x

@@ -44,6 +44,9 @@ from annealbridge.solvers.simulated_bifurcation import (
     _batch_sizes,
     _dense_ising,
     _initial_states,
+    _run,
+    _run_generic,
+    _run_numpy,
 )
 from annealbridge.solvers.tabu import _SEED_LIMIT as _TABU_SEED_LIMIT
 
@@ -1344,6 +1347,381 @@ class TestSimulatedBifurcationCudaDevice:
             SimulatedBifurcationBackend(device="cuda").solve(
                 compile_knapsack(), SolverPreferences(num_reads=5, seed=1)
             )
+
+
+class TestSimulatedBifurcationNumpyFastPath:
+    """The numpy path of the SB dynamics: ``_run_numpy`` writes every step
+    into buffers allocated once and must stay bit-identical to
+    ``_run_generic`` on numpy arrays -- ``x``, ``y`` and the points at which
+    ``should_stop`` is asked -- so the choice between the two loops is not
+    part of the reproducibility contract. Every comparison is on the raw
+    bytes: ``0.0`` and ``-0.0`` differ, and a NaN equals itself."""
+
+    MODES = pytest.mark.parametrize(
+        "discrete", [True, False], ids=["discrete", "ballistic"]
+    )
+    BACKEND_MODES = pytest.mark.parametrize("mode", ["discrete", "ballistic"])
+
+    @staticmethod
+    def _instance(
+        n: int, reads: int, seed: int
+    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, float]:
+        """Random symmetric couplings (zero diagonal), an ``N x 1`` field, an
+        ``N x reads`` start and the paper's gain, shaped as ``_sample``
+        passes them."""
+        rng = np.random.default_rng(seed)
+        couplings = rng.standard_normal((n, n)).astype(np.float32)
+        couplings = (couplings + couplings.T) / 2
+        np.fill_diagonal(couplings, 0)
+        if n > 1:
+            couplings /= np.abs(couplings).max()
+        field = (rng.standard_normal(n).astype(np.float32) / 4).reshape(n, 1)
+        x = np.array(
+            rng.uniform(-0.1, 0.1, size=(reads, n)).T, dtype=np.float32, order="C"
+        )
+        rms = float(
+            np.sqrt((couplings.astype(np.float64) ** 2).sum() / max(n * (n - 1), 1))
+        )
+        # A Python float, as ``_dense_ising`` returns it.
+        gain = float(0.5 / (rms * np.sqrt(n))) if rms > 0 else 0.0
+        return couplings, field, x, gain
+
+    @staticmethod
+    def _assert_same_bits(actual: np.ndarray, expected: np.ndarray) -> None:
+        assert actual.dtype == expected.dtype
+        assert actual.shape == expected.shape
+        assert actual.tobytes() == expected.tobytes()
+
+    @staticmethod
+    def _both(
+        couplings: np.ndarray,
+        field: np.ndarray,
+        x0: np.ndarray,
+        steps: int,
+        gain: float,
+        discrete: bool,
+        *,
+        stoppable: bool = False,
+        stop_at: int | None = None,
+    ) -> list[tuple[object, np.ndarray, np.ndarray, int]]:
+        """Run the fast and the generic loop from the same start; return
+        ``(result, x, y, should_stop calls)`` for each, fast path first.
+        With ``stoppable`` the stop condition answers True from its
+        ``stop_at``-th call on (never when ``stop_at`` is None)."""
+        runners = [
+            lambda *args: _run_numpy(*args),
+            lambda *args: _run_generic(np, *args),
+        ]
+        outcomes = []
+        for runner in runners:
+            x = x0.copy()
+            y = np.zeros_like(x)
+            calls = [0]
+
+            def should_stop(calls=calls) -> bool:
+                calls[0] += 1
+                return stop_at is not None and calls[0] >= stop_at
+
+            result = runner(
+                couplings,
+                field,
+                x,
+                y,
+                steps,
+                gain,
+                discrete,
+                should_stop if stoppable else None,
+            )
+            outcomes.append((result, x, y, calls[0]))
+        return outcomes
+
+    @classmethod
+    def _assert_paths_agree(
+        cls, outcomes: list[tuple[object, np.ndarray, np.ndarray, int]]
+    ) -> None:
+        (fast_result, fast_x, fast_y, fast_calls), (
+            generic_result,
+            generic_x,
+            generic_y,
+            generic_calls,
+        ) = outcomes
+        assert (fast_result is None) == (generic_result is None)
+        if fast_result is not None:
+            # The state is updated in place and handed back as-is.
+            assert fast_result is fast_x
+            assert generic_result is generic_x
+        assert fast_calls == generic_calls
+        assert fast_x.dtype == np.float32 and fast_y.dtype == np.float32
+        cls._assert_same_bits(fast_x, generic_x)
+        cls._assert_same_bits(fast_y, generic_y)
+
+    @MODES
+    @pytest.mark.parametrize(
+        ("n", "reads", "steps"),
+        [
+            (1, 1, 5),
+            (1, 7, 50),
+            (2, 1, 50),
+            (5, 3, 200),
+            (37, 1, 300),
+            (64, 33, 400),
+            (400, 200, 150),
+            (300, 1024, 40),
+            (50, 20, 1),
+        ],
+    )
+    def test_bit_identical_to_the_generic_loop(self, n, reads, steps, discrete):
+        couplings, field, x0, gain = self._instance(n, reads, seed=n * 1000 + reads)
+        self._assert_paths_agree(
+            self._both(couplings, field, x0, steps, gain, discrete)
+        )
+
+    @MODES
+    def test_wall_hits_agree(self, discrete):
+        couplings, field, x0, gain = self._instance(64, 33, seed=2)
+        outcomes = self._both(couplings, field, x0, 400, gain, discrete)
+        self._assert_paths_agree(outcomes)
+        _, x, y, _ = outcomes[0]
+        on_wall = np.abs(x) == 1
+        # Without wall hits the comparison would not cover the clip and the
+        # momentum reset at all.
+        assert on_wall.any()
+        assert (y[on_wall] == 0).any()
+
+    @MODES
+    def test_landing_exactly_on_the_wall_keeps_the_momentum(self, discrete):
+        # The wall condition is ``|x| > 1``: a position that lands on +-1
+        # exactly has not crossed it, so its momentum is not reset. One
+        # step without couplings, field or gain: y = y0 - x0, x = x0 + y.
+        couplings = np.zeros((2, 2), dtype=np.float32)
+        field = np.zeros((2, 1), dtype=np.float32)
+        x0 = np.array([[0.5, 0.5], [-0.5, 0.25]], dtype=np.float32)
+        y0 = np.array([[1.0, 2.0], [-1.0, 0.5]], dtype=np.float32)
+        states = []
+        for runner in (
+            lambda *args: _run_numpy(*args),
+            lambda *args: _run_generic(np, *args),
+        ):
+            x, y = x0.copy(), y0.copy()
+            runner(couplings, field, x, y, 1, 0.0, discrete)
+            states.append((x, y))
+        (fast_x, fast_y), (generic_x, generic_y) = states
+        self._assert_same_bits(fast_x, generic_x)
+        self._assert_same_bits(fast_y, generic_y)
+        # On the wall with the momentum kept; past it, clipped and reset;
+        # inside, untouched.
+        assert fast_x.tolist() == [[1.0, 1.0], [-1.0, 0.5]]
+        assert fast_y.tolist() == [[0.5, 0.0], [-0.5, 0.25]]
+
+    @MODES
+    @pytest.mark.parametrize("start", ["boundary-values", "all-zero"])
+    def test_zero_and_boundary_starts_agree(self, start, discrete):
+        couplings, field, x0, gain = self._instance(6, 4, seed=5)
+        if start == "all-zero":
+            x0[...] = 0.0
+        else:
+            x0[0, :] = 0.0
+            x0[1, :] = -0.0
+            x0[2, :] = 1.0
+            x0[3, :] = -1.0
+            x0[4, 0] = 3.5
+            x0[4, 1] = -2.25
+            x0[5, 2] = 0.0
+            x0[5, 3] = -0.0
+        self._assert_paths_agree(
+            self._both(couplings, field, x0, 80, gain, discrete)
+        )
+
+    @MODES
+    def test_zero_gain_agrees(self, discrete):
+        # c0 = 0 multiplies negative forces into -0.0: only a byte
+        # comparison tells it apart from 0.0.
+        couplings, field, x0, _ = self._instance(16, 8, seed=6)
+        self._assert_paths_agree(
+            self._both(couplings, field, x0, 50, 0.0, discrete)
+        )
+
+    @MODES
+    @pytest.mark.parametrize("stop_at", [1, 2, 5, 29, 30, None])
+    def test_interrupt_agrees(self, stop_at, discrete):
+        steps = 30
+        couplings, field, x0, gain = self._instance(12, 9, seed=7)
+        outcomes = self._both(
+            couplings, field, x0, steps, gain, discrete, stoppable=True, stop_at=stop_at
+        )
+        self._assert_paths_agree(outcomes)
+        result, _, _, calls = outcomes[0]
+        # Step 0 is never checked: a 30-step schedule asks 29 times.
+        stops = stop_at is not None and stop_at <= steps - 1
+        assert (result is None) == stops
+        assert calls == (stop_at if stops else steps - 1)
+        if stop_at == 29:
+            assert result is None
+        if stop_at in (30, None):
+            assert result is not None
+            assert calls == 29
+
+    @MODES
+    def test_never_stopping_equals_no_stop_condition(self, discrete):
+        couplings, field, x0, gain = self._instance(12, 9, seed=8)
+        plain = self._both(couplings, field, x0, 30, gain, discrete)
+        never = self._both(
+            couplings, field, x0, 30, gain, discrete, stoppable=True, stop_at=None
+        )
+        self._assert_paths_agree(plain)
+        self._assert_paths_agree(never)
+        for (_, plain_x, plain_y, _), (_, never_x, never_y, _) in zip(
+            plain, never, strict=True
+        ):
+            self._assert_same_bits(never_x, plain_x)
+            self._assert_same_bits(never_y, plain_y)
+
+    @MODES
+    @pytest.mark.parametrize("poison", ["nan", "inf"])
+    def test_non_finite_starts_agree(self, poison, discrete):
+        couplings, field, x0, gain = self._instance(8, 4, seed=9)
+        if poison == "nan":
+            x0[1, 0] = np.nan
+        else:
+            x0[1, 0] = np.inf
+            x0[2, 1] = -np.inf
+        with np.errstate(all="ignore"):
+            outcomes = self._both(couplings, field, x0, 60, gain, discrete)
+        self._assert_paths_agree(outcomes)
+        if poison == "nan":
+            # The wall must not turn a NaN into a finite position, or the
+            # non-finite check in ``_sample`` would never see it.
+            assert np.isnan(outcomes[0][1]).any()
+
+    @BACKEND_MODES
+    def test_a_nan_start_is_still_a_solver_error(
+        self, monkeypatch, compile_knapsack, mode
+    ):
+        # End to end through the real dynamics: only the start is poisoned.
+        import annealbridge.solvers.simulated_bifurcation as module
+
+        real_initial_states = module._initial_states
+
+        def poisoned(rng, n, size):
+            x, y = real_initial_states(rng, n, size)
+            x[0, 0] = np.nan
+            return x, y
+
+        monkeypatch.setattr(module, "_initial_states", poisoned)
+        with np.errstate(all="ignore"):
+            with pytest.raises(SolverExecutionError, match="non-finite state"):
+                SimulatedBifurcationBackend().solve(
+                    compile_knapsack(),
+                    SolverPreferences(
+                        num_reads=5, seed=1, simulated_bifurcation={"mode": mode}
+                    ),
+                )
+
+    @staticmethod
+    def _install_spies(monkeypatch) -> list[str]:
+        """Wrap both loops so every call is recorded, in order."""
+        import annealbridge.solvers.simulated_bifurcation as module
+
+        calls: list[str] = []
+        real_numpy = module._run_numpy
+        real_generic = module._run_generic
+
+        def numpy_spy(*args, **kwargs):
+            calls.append("numpy")
+            return real_numpy(*args, **kwargs)
+
+        def generic_spy(*args, **kwargs):
+            calls.append("generic")
+            return real_generic(*args, **kwargs)
+
+        monkeypatch.setattr(module, "_run_numpy", numpy_spy)
+        monkeypatch.setattr(module, "_run_generic", generic_spy)
+        return calls
+
+    @MODES
+    def test_dispatch_is_on_the_array_module(self, monkeypatch, discrete):
+        calls = self._install_spies(monkeypatch)
+        couplings, field, x0, gain = self._instance(20, 6, seed=10)
+        # Not the numpy module, though every operation it offers is numpy's.
+        shim = types.SimpleNamespace(sign=np.sign, abs=np.abs, matmul=np.matmul)
+
+        x_numpy, y_numpy = x0.copy(), np.zeros_like(x0)
+        assert _run(np, couplings, field, x_numpy, y_numpy, 40, gain, discrete) is x_numpy
+        assert calls == ["numpy"]
+
+        calls.clear()
+        x_shim, y_shim = x0.copy(), np.zeros_like(x0)
+        assert _run(shim, couplings, field, x_shim, y_shim, 40, gain, discrete) is x_shim
+        assert calls == ["generic"]
+
+        self._assert_same_bits(x_numpy, x_shim)
+        self._assert_same_bits(y_numpy, y_shim)
+
+    def test_cpu_backend_runs_the_numpy_loop(self, monkeypatch, compile_knapsack):
+        calls = self._install_spies(monkeypatch)
+        SimulatedBifurcationBackend(device="cpu").solve(
+            compile_knapsack(),
+            SolverPreferences(num_reads=AGENTS_PER_BATCH + 3, seed=8),
+        )
+        assert calls == ["numpy", "numpy"]
+
+    def test_cuda_backend_runs_the_generic_loop(self, monkeypatch, compile_knapsack):
+        TestSimulatedBifurcationCudaDevice._install_fake_torch(
+            monkeypatch, cuda_available=True
+        )
+        calls = self._install_spies(monkeypatch)
+        SimulatedBifurcationBackend(device="cuda").solve(
+            compile_knapsack(),
+            SolverPreferences(num_reads=AGENTS_PER_BATCH + 3, seed=8),
+        )
+        assert calls == ["generic", "generic"]
+
+    @BACKEND_MODES
+    @pytest.mark.parametrize("instance", ["knapsack", "dense"])
+    def test_backend_results_do_not_depend_on_the_loop(
+        self, monkeypatch, compile_knapsack, load_knapsack, instance, mode
+    ):
+        import annealbridge.solvers.simulated_bifurcation as module
+
+        if instance == "knapsack":
+            compiled = compile_knapsack()
+            num_reads = AGENTS_PER_BATCH + 9
+        else:
+            bqm = TestSimulatedBifurcationBackend.dense_bqm(40, seed=3)
+            compiled = TestSimulatedBifurcationBackend.compiled_from_bqm(
+                bqm, load_knapsack()
+            )
+            num_reads = 200
+        preferences = SolverPreferences(
+            num_reads=num_reads, seed=13, simulated_bifurcation={"mode": mode}
+        )
+        backend = SimulatedBifurcationBackend()
+        fast = backend.solve(compiled, preferences)
+
+        real_generic = module._run_generic
+
+        def generic_instead(couplings, field, x, y, steps, c0, discrete, should_stop=None):
+            return real_generic(np, couplings, field, x, y, steps, c0, discrete, should_stop)
+
+        monkeypatch.setattr(module, "_run_numpy", generic_instead)
+        generic = backend.solve(compiled, preferences)
+
+        assert fast.samples.tolist() == generic.samples.tolist()
+        assert fast.energies.tolist() == generic.energies.tolist()
+
+    @MODES
+    def test_state_stays_single_precision_with_the_real_gain(self, discrete):
+        variables, field, couplings, gain = _dense_ising(
+            TestSimulatedBifurcationBackend.dense_bqm(20, seed=1)
+        )
+        # A numpy float64 gain would promote the state to float64 (NEP 50).
+        assert type(gain) is float
+        n = len(variables)
+        x, y = _initial_states(np.random.default_rng(4), n, 16)
+        result = _run_numpy(couplings, field.reshape(n, 1), x, y, 100, gain, discrete)
+        assert result is x
+        assert x.dtype == np.float32
+        assert y.dtype == np.float32
 
 
 class TestBackendAliases:

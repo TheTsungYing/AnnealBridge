@@ -289,11 +289,11 @@ configured. See [CLI](cli.md#capabilities).
 
   | Instance | `simulated_annealing` | `tabu` | bSB | dSB |
   | --- | --- | --- | --- | --- |
-  | `N = 200` | −836 / 1.2 s | −836 / 1.1 s | −834 / 0.25 s | −836 / 0.4 s |
-  | `N = 1000` | −9112 / 33 s | −9112 / 11.6 s | −9109 / 3.3 s | −9112 / 3.9 s |
+  | `N = 200` | −836 / 1.2 s | −836 / 1.1 s | −834 / 0.2 s | −836 / 0.3 s |
+  | `N = 1000` | −9112 / 33 s | −9112 / 11.6 s | −9109 / 1.6 s | −9112 / 2.6 s |
 
-  Cost per integration step on the same machine: 7 ms at 2000 variables with
-  100 reads, 26 ms at 5000 variables with 100 reads, 39 ms at 10 000 variables
+  Cost per integration step on the same machine: 5 ms at 2000 variables with
+  100 reads, 18 ms at 5000 variables with 100 reads, 33 ms at 10 000 variables
   with 32 reads. Multiply by `num_sweeps` to size a request.
 - **The weak spot is the small penalty-dominated QUBO**, which is what the
   shipped examples are: with a hard-constraint penalty orders of magnitude
@@ -367,7 +367,7 @@ configured. See [CLI](cli.md#capabilities).
 - **When to choose it.** Large dense problems with no effective hard
   constraint, where the single matrix product per step pays off: it reached
   the same best energy as the other two on the 1000-variable SK instance in
-  3.9 s against 11.6 s and 33 s — the same answer, sooner — and the GPU path
+  2.6 s against 11.6 s and 33 s — the same answer, sooner — and the GPU path
   keeps that lead as the size grows (see the timings under *Running it on a
   GPU*). Avoid it on models whose hard constraints compile to penalties, where
   its hit rate per read is the lowest of the three (1–5 % against about 7 %
@@ -423,11 +423,11 @@ path, dense ±1 SK instances, 1000 steps:
 
 | Instance | `cpu`, 100 reads | `cuda`, 100 reads | `cuda`, 1000 reads | peak VRAM |
 | --- | --- | --- | --- | --- |
-| `N = 1000` | 2.3 s | 0.8 s | 3.4 s | 47 MB |
-| `N = 5000` | 25.5 s | 6.4 s | 46 s | 278 MB |
+| `N = 1000` | 1.6 s | 0.8 s | 3.4 s | 47 MB |
+| `N = 5000` | 18 s | 6.4 s | 46 s | 278 MB |
 | `N = 10 000` | — | 23 s | 203 s | 740 MB |
 
-The GPU is three to four times faster at 100 reads and is not yet saturated
+The GPU is two to three times faster at 100 reads and is not yet saturated
 there: ten times the reads cost four to nine times the wall time. Below a few
 hundred variables the fixed cost of launching the kernels dominates and the CPU
 path is the better choice.
@@ -806,7 +806,7 @@ usable or changes which errors are reported.
 The two thresholds are calibrated on the measurements recorded in
 [`CHANGELOG.md`](../CHANGELOG.md) and repeated in the backend sections above —
 dense SK instances where all three reached the same energy (−9112 at 1000
-variables) but dSB took 3.9 s against `tabu`'s 11.6 s and the annealer's 33 s,
+variables) but dSB took 2.6 s against `tabu`'s 11.6 s and the annealer's 33 s,
 and the penalty-dominated knapsack where simulated bifurcation hits the
 optimum in 1–5 % of its reads against about 7 % for the annealer. They are
 deliberately coarse: `recommend` still performs no cost estimation, runs no
