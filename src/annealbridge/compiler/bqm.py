@@ -1,7 +1,7 @@
 """BQM compiler: OptimizationProblem -> dimod.BinaryQuadraticModel (spec §15)."""
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -44,6 +44,32 @@ logger = logging.getLogger(__name__)
 _COMPILER_NAME = "BQMCompiler"
 
 
+# The settled interactions and the contributions still waiting to be merged
+# are keyed by one ``int64`` per pair: ``(low index << 32) | high index``.
+_KEY_SHIFT = 32
+_KEY_MASK = (1 << _KEY_SHIFT) - 1
+
+# A hard squared penalty or a pairwise penalty over at least this many
+# compiled variables has its pairs built as numpy arrays; below it the
+# per-step numpy overhead costs more than the Python loop it replaces
+# (a problem made of thousands of two- or three-variable constraints would
+# compile several times slower), so those keep the scalar path. Both paths
+# produce the same floats.
+_BLOCK_MIN_TERMS = 16
+
+# Waiting contributions are merged into the settled interactions once
+# there are at least ``max(_MERGE_FLOOR, _MERGE_FACTOR * settled)`` of
+# them. The check runs after every constraint, so what waits never
+# exceeds that bound plus one constraint's pairs: the working memory of a
+# compile follows the final interaction count and the widest constraint,
+# not the number of constraints, however many of them cover the same
+# pairs. The factor keeps the merges amortised (each one sorts at most
+# ``1 + 1 / _MERGE_FACTOR`` times what arrived since the last); the floor
+# keeps a small model to a single merge.
+_MERGE_FLOOR = 1 << 16
+_MERGE_FACTOR = 2
+
+
 class _BiasAccumulator:
     """Linear, quadratic and offset contributions gathered before dimod builds the model.
 
@@ -63,13 +89,34 @@ class _BiasAccumulator:
     registered with linear bias ``0.0``, as ``add_variable`` does, and the
     registration order is the model's variable order, which the 3a golden
     test pins.
+
+    The quadratic part is not folded as it arrives (2026-12-17 performance
+    fix: a dict insert per contribution was most of a compile on a model
+    with wide constraints, millions of contributions for under a million
+    interactions). Contributions wait, in arrival order, as scalars
+    (:meth:`add_quadratic`) or as whole arrays (:meth:`add_quadratic_block`),
+    and :meth:`merge` folds them into the settled interactions, which stay
+    in first-contribution order. The result is the one the entry-by-entry
+    fold gives, bit for bit: same interactions, same order, same chain of
+    additions per bias, ``-0.0`` included.
+    ``tests/unit/test_bqm_accumulation_reference.py`` holds it to a frozen
+    copy of the dict implementation.
     """
 
     def __init__(self) -> None:
         self._order: list[str] = []
         self._index: dict[str, int] = {}
         self._linear: list[float] = []
-        self._quadratic: dict[tuple[int, int], float] = {}
+        # Settled interactions in first-contribution order. Both arrays are
+        # replaced by a merge, never written in place, so copies share them.
+        self._keys = np.empty(0, dtype=np.int64)
+        self._biases = np.empty(0, dtype=np.float64)
+        # Contributions not merged yet: the blocks in arrival order, then
+        # the scalars (sealed into a block before another block arrives).
+        self._blocks: list[tuple[np.ndarray, np.ndarray]] = []
+        self._block_size = 0
+        self._scalar_keys: list[int] = []
+        self._scalar_biases: list[float] = []
         self.offset: float = 0.0
 
     def add_variable(self, name: str) -> None:
@@ -87,40 +134,148 @@ class _BiasAccumulator:
         j = self._index[v]
         if i == j:
             raise ValueError(f"{u!r} cannot have an interaction with itself")
-        key = (i, j) if i < j else (j, i)
-        if key in self._quadratic:
-            self._quadratic[key] += bias
-        else:
-            self._quadratic[key] = bias
+        self._scalar_keys.append(
+            (i << _KEY_SHIFT) | j if i < j else (j << _KEY_SHIFT) | i
+        )
+        self._scalar_biases.append(bias)
+
+    def indices(self, names: Iterable[str]) -> np.ndarray:
+        """The model indices of ``names`` as an ``int64`` array, in their order."""
+        index = self._index
+        return np.array([index[name] for name in names], dtype=np.int64)
+
+    def add_quadratic_block(
+        self, first: np.ndarray, second: np.ndarray, biases: np.ndarray
+    ) -> None:
+        """Add ``biases[k]`` to the pair ``(first[k], second[k])`` for every ``k``.
+
+        ``first`` and ``second`` hold model indices (``int64``) and
+        ``biases`` is ``float64``. The contributions count as arriving in
+        array order, after everything added so far, exactly as that many
+        :meth:`add_quadratic` calls would. ``biases`` is kept, not copied:
+        the caller must not write to it afterwards.
+        """
+        same = first == second
+        if same.any():
+            name = self._order[int(first[int(np.argmax(same))])]
+            raise ValueError(f"{name!r} cannot have an interaction with itself")
+        self._seal_scalars()
+        keys = np.minimum(first, second)
+        keys <<= _KEY_SHIFT
+        keys |= np.maximum(first, second)
+        self._blocks.append((keys, biases))
+        self._block_size += len(keys)
+
+    def _seal_scalars(self) -> None:
+        """Turn the waiting scalar contributions into a block, keeping their place."""
+        if not self._scalar_keys:
+            return
+        self._blocks.append(
+            (
+                np.array(self._scalar_keys, dtype=np.int64),
+                np.array(self._scalar_biases, dtype=np.float64),
+            )
+        )
+        self._block_size += len(self._scalar_keys)
+        self._scalar_keys = []
+        self._scalar_biases = []
+
+    def merge_when_due(self) -> None:
+        """Merge once the waiting contributions reach the bound (see ``_MERGE_FLOOR``)."""
+        waiting = self._block_size + len(self._scalar_keys)
+        if waiting >= max(_MERGE_FLOOR, _MERGE_FACTOR * len(self._keys)):
+            self.merge()
+
+    def merge(self) -> None:
+        """Fold every waiting contribution into the settled interactions.
+
+        The settled entries and the waiting contributions are laid out in
+        arrival order (a settled bias stands for the contributions already
+        folded into it, so it comes first) and sorted by pair with a
+        *stable* sort: each pair's contributions end up adjacent and still
+        in arrival order. ``np.bincount`` then adds them one at a time in
+        that order, which is the chain of additions ``entry += bias`` made;
+        a pairwise or buffered sum (``np.sum``, ``np.add.reduceat``) would
+        round differently and an indexed ``+=`` would drop repeats. The
+        waiting contributions are never summed among themselves first:
+        float addition is not associative, so ``(settled + a) + b`` must
+        not become ``settled + (a + b)``.
+
+        ``np.bincount`` starts every sum from ``0.0`` where the entry
+        started from its first contribution. ``0.0 + x`` is ``x`` bit for
+        bit unless ``x`` is ``-0.0``, and a sum of floats is ``-0.0`` only
+        when every operand is, so the two differ exactly on the pairs whose
+        contributions are all ``-0.0`` (a zero or underflowed product with
+        a negative factor); those are set back to ``-0.0``.
+
+        The pairs come out in the order of their first contribution, the
+        order a dict keeps: the settled ones stay where they are (each is
+        its own first occurrence, at the front) and the new ones follow.
+        """
+        self._seal_scalars()
+        if not self._blocks:
+            return
+        keys = np.concatenate([self._keys, *(block[0] for block in self._blocks)])
+        biases = np.concatenate([self._biases, *(block[1] for block in self._blocks)])
+        self._blocks = []
+        self._block_size = 0
+
+        by_key = np.argsort(keys, kind="stable")
+        sorted_keys = keys[by_key]
+        starts = np.empty(len(keys), dtype=bool)
+        starts[0] = True
+        np.not_equal(sorted_keys[1:], sorted_keys[:-1], out=starts[1:])
+        group = np.cumsum(starts, dtype=np.int64)
+        group -= 1
+        count = int(group[-1]) + 1
+
+        sorted_biases = biases[by_key]
+        sums = np.bincount(group, weights=sorted_biases, minlength=count)
+        zero = sorted_biases == 0.0
+        if zero.any():
+            negative_zero = zero & np.signbit(sorted_biases)
+            if negative_zero.any():
+                others = np.bincount(group, weights=~negative_zero, minlength=count)
+                sums[others == 0.0] = -0.0
+
+        # ``firsts[g]`` is where pair ``g`` first appears in arrival order
+        # (the sort is stable); ranking those positions gives each pair its
+        # place in the output.
+        firsts = by_key[starts]
+        is_first = np.zeros(len(keys), dtype=bool)
+        is_first[firsts] = True
+        rank = np.cumsum(is_first, dtype=np.int64)[firsts]
+        rank -= 1
+        merged = np.empty(count, dtype=np.float64)
+        merged[rank] = sums
+        self._keys = keys[is_first]
+        self._biases = merged
 
     def copy(self) -> "_BiasAccumulator":
         """An independent accumulator in the same state.
 
-        The containers are new and the floats immutable, so adding to the
-        copy never touches this one (the prepared snapshot of
-        :class:`PreparedBQM`).
+        The lists are new, the floats immutable and the arrays never
+        written in place, so adding to the copy never touches this one (the
+        prepared snapshot of :class:`PreparedBQM`).
         """
         other = _BiasAccumulator()
         other._order = list(self._order)
         other._index = dict(self._index)
         other._linear = list(self._linear)
-        other._quadratic = dict(self._quadratic)
+        other._keys = self._keys
+        other._biases = self._biases
+        other._blocks = list(self._blocks)
+        other._block_size = self._block_size
+        other._scalar_keys = list(self._scalar_keys)
+        other._scalar_biases = list(self._scalar_biases)
         other.offset = self.offset
         return other
 
     def to_bqm(self) -> dimod.BinaryQuadraticModel:
-        count = len(self._quadratic)
-        pairs = np.fromiter(
-            self._quadratic.keys(), dtype=np.dtype((np.int64, 2)), count=count
-        ).reshape(count, 2)
-        biases = np.fromiter(self._quadratic.values(), dtype=np.float64, count=count)
+        self.merge()
         return dimod.BinaryQuadraticModel.from_numpy_vectors(
             np.array(self._linear, dtype=np.float64),
-            (
-                np.ascontiguousarray(pairs[:, 0]),
-                np.ascontiguousarray(pairs[:, 1]),
-                biases,
-            ),
+            (self._keys >> _KEY_SHIFT, self._keys & _KEY_MASK, self._biases),
             self.offset,
             "BINARY",
             variable_order=self._order,
@@ -129,19 +284,41 @@ class _BiasAccumulator:
 
 def _add_squared_penalty(
     model: _BiasAccumulator,
-    coefficients: dict[str, float],
+    coefficients: Mapping[str, float],
     constant: float,
     lam: float,
 ) -> None:
     """Add ``lam * (sum(c_i * y_i) + constant)^2`` to ``model``.
 
-    A thin adapter over :func:`expand_square` (2026-09-09 review F-13a: the
-    same expansion the CQM path's ``expand_square_qm`` uses). Every
-    compiled variable is a bit here, so ``y^2 == y`` and the whole diagonal
-    folds into the linear bias. All contributions accumulate (dimod
-    ``add_*`` semantics), never overwrite.
+    The expansion is :func:`expand_square`'s (2026-09-09 review F-13a: the
+    one the CQM path's ``expand_square_qm`` uses). Every compiled variable
+    is a bit here, so ``y^2 == y`` and the whole diagonal folds into the
+    linear bias. All contributions accumulate (dimod ``add_*`` semantics),
+    never overwrite.
+
+    A narrow term goes through :func:`expand_square` itself. From
+    ``_BLOCK_MIN_TERMS`` variables on, the pairs are built as arrays
+    instead of one dict entry each (2026-12-17 performance fix): the same
+    pairs in the same order, ``(0, 1), (0, 2), ..., (1, 2), ...``, each
+    bias the same two multiplications, ``((2.0 * lam) * c_i) * c_j``. The
+    linear biases and the offset are the scalar expressions of
+    :func:`expand_square`, written out again. An overflow is left to
+    :func:`_check_finite`, as the scalar arithmetic leaves it.
     """
-    _add_expansion(model, *expand_square(coefficients, constant, lam))
+    count = len(coefficients)
+    if count < _BLOCK_MIN_TERMS:
+        _add_expansion(model, *expand_square(coefficients, constant, lam))
+        return
+    for variable, value in coefficients.items():
+        model.add_linear(variable, lam * (value * value + 2.0 * constant * value))
+    values = np.fromiter(coefficients.values(), dtype=np.float64, count=count)
+    indices = model.indices(coefficients)
+    first, second = np.triu_indices(count, 1)
+    with np.errstate(over="ignore", invalid="ignore"):
+        scaled = (2.0 * lam) * values
+        biases = scaled[first] * values[second]
+    model.add_quadratic_block(indices[first], indices[second], biases)
+    model.offset += lam * constant * constant
 
 
 def _add_expansion(
@@ -170,11 +347,22 @@ def _add_pairwise(model: _BiasAccumulator, names: tuple[str, ...], lam: float) -
     does for the slack encoding, with no slack variable and no linear or
     constant part. The pairs go in declaration order, ``(0, 1), (0, 2),
     ..., (1, 2), ...``, like every other contribution (accumulated, never
-    overwritten).
+    overwritten); from ``_BLOCK_MIN_TERMS`` variables on they are handed
+    over as one array block in that same order.
     """
-    for position, first in enumerate(names):
-        for second in names[position + 1 :]:
-            model.add_quadratic(first, second, lam)
+    count = len(names)
+    if count < _BLOCK_MIN_TERMS:
+        for position, first in enumerate(names):
+            for second in names[position + 1 :]:
+                model.add_quadratic(first, second, lam)
+        return
+    indices = model.indices(names)
+    first_position, second_position = np.triu_indices(count, 1)
+    model.add_quadratic_block(
+        indices[first_position],
+        indices[second_position],
+        np.full(len(first_position), lam, dtype=np.float64),
+    )
 
 
 def _check_finite(
@@ -248,6 +436,9 @@ def _replay_step(
             _add_squared_penalty(model, step.coefficients, step.constant, lam)
         else:
             _add_expansion(model, *step.soft_expansion)
+        # Once per constraint: this is what bounds the waiting contributions
+        # (see ``_MERGE_FLOOR``).
+        model.merge_when_due()
     return ConstraintTrace(
         constraint_id=constraint.id,
         constraint_type=constraint.type,
@@ -378,8 +569,8 @@ class BQMCompiler:
         problem.require_expanded("BQMCompiler.prepare")
         bounds = variable_bounds(problem)
         forms, encodings = encode_integer_variables(problem)
-        # The biases accumulate in Python and dimod builds the model once at
-        # the end (batch 4); the registration order below is the model's
+        # The biases accumulate outside dimod, which builds the model once
+        # at the end (batch 4); the registration order below is the model's
         # variable order.
         model = _BiasAccumulator()
         encoding_bits: set[str] = set()
@@ -396,6 +587,8 @@ class BQMCompiler:
             encoding_bits.update(encoding.bits)
 
         self._compile_objective(model, problem.objective, forms)
+        # Settle the objective's pairs once, so no compile sorts them again.
+        model.merge()
 
         steps = tuple(
             self._prepare_constraint(constraint, bounds, forms)

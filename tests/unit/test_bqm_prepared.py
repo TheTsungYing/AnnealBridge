@@ -26,17 +26,17 @@ from annealbridge.compiler import (
     build_objective_bqm,
     encode_integer_variables,
     encode_slack,
-    expand_square,
     substitute_linear,
 )
 from annealbridge.compiler.base import SupportsPrepare
-from annealbridge.compiler.bqm import PreparedBQM, _BiasAccumulator
+from annealbridge.compiler.bqm import PreparedBQM
 from annealbridge.compiler.slack import nonzero_coefficients
 from annealbridge.exceptions import CompilationError, NonFiniteModelError
 from annealbridge.models import ConstraintTrace, OptimizationProblem
 from annealbridge.orchestration import OptimizationService
 from annealbridge.validation.estimates import compute_objective_scale, variable_bounds
 from tests.builders import hard, lin, quad, soft
+from tests.reference_bqm import FrozenBiasAccumulator, frozen_expand_square
 
 # 預設策略的倍增梯，再加上反序、重複與極端值，確認 PreparedBQM 沒有被
 # 前一次 compile 汙染。
@@ -209,7 +209,7 @@ def _reference_compile(problem: OptimizationProblem, hard_penalty: float):
     """
     bounds = variable_bounds(problem)
     forms, encodings = encode_integer_variables(problem)
-    model = _BiasAccumulator()
+    model = FrozenBiasAccumulator()
     internal_variables: set[str] = set()
     for variable in problem.variables:
         encoding = encodings.get(variable.name)
@@ -228,7 +228,7 @@ def _reference_compile(problem: OptimizationProblem, hard_penalty: float):
     model.offset += float(objective_bqm.offset)
 
     def add_squared_penalty(coefficients, constant, lam):
-        linear, quadratic, offset = expand_square(coefficients, constant, lam)
+        linear, quadratic, offset = frozen_expand_square(coefficients, constant, lam)
         for variable, value in linear.items():
             model.add_linear(variable, value)
         for (var_i, var_j), value in quadratic.items():
