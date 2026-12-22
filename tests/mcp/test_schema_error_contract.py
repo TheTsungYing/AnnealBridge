@@ -99,8 +99,13 @@ def _schema_objects(node: object, path: str = ""):
 
 def _structure(schema: dict) -> dict:
     """``schema`` without what the published form may change: every
-    description, and the ``title`` of a schema directly under ``properties``."""
+    description, and the ``title`` of a schema directly under ``properties``.
+
+    The root ``title`` goes too: it is the name the SDK gives its argument
+    model, published up to mcp 2.3 and dropped by 2.4, so it says nothing
+    about which documents the tool takes."""
     stripped = copy.deepcopy(schema)
+    stripped.pop("title", None)
     for path, node in _schema_objects(stripped):
         if isinstance(node.get("description"), str):
             del node["description"]
