@@ -45,7 +45,7 @@ async def test_instructions_reach_the_client():
     assert "R_DENSE_STRENGTH" in instructions
     # The prompts and resources the host also lists, so an agent that only
     # reads the instructions still learns they exist.
-    for prompt in ("pick_subset", "assign", "schedule_shifts"):
+    for prompt in ("pick_subset", "assign", "schedule_shifts", "schedule_jobs"):
         assert prompt in instructions
     assert "annealbridge://examples/" in instructions
     for name in example_names():
@@ -80,6 +80,27 @@ def test_backend_choice_runs_the_first_usable_local_entry_without_asking():
     assert "more than one local backend" not in section
 
 
+def test_the_backend_is_reported_in_plain_words():
+    """Two rules on one sentence of the answer: "Choosing solver.backend" says
+    what it reports, the answer rules say how it is worded."""
+    text = server.SERVER_INSTRUCTIONS
+    choosing = " ".join(
+        text.split("Choosing solver.backend:")[1]
+        .split('Reading an "infeasible" result:')[0]
+        .split()
+    )
+    answering = " ".join(
+        text.split("Answering a user who knows the problem")[1]
+        .split("Rules a first document")[0]
+        .split()
+    )
+
+    assert "Say in the answer which backend ran and why" in choosing
+    assert "Say which backend ran, why, and whether the result is proven" in answering
+    assert "one plain sentence about the method" in answering
+    assert "no backend identifiers, field names or reason codes" in answering
+
+
 async def test_instructions_say_how_to_read_an_infeasible_result():
     """A heuristic backend's "infeasible" is "not found", not "none exists".
 
@@ -92,12 +113,20 @@ async def test_instructions_say_how_to_read_an_infeasible_result():
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
 
     section = instructions.split('Reading an "infeasible" result:')[1].split(
-        "Rules a first document"
+        "Answering a user who knows the problem"
     )[0]
     assert "infeasibility_proven" in section
     assert "exhaustive backend" in section
     assert 'never "there is no\n  solution"' in section
     assert "recommend_backend" in section
+    # What to offer next comes after what may be claimed, and the violation
+    # counts are not presented as the reason there is no solution.
+    advice = " ".join(section.split('never "there is no\n  solution"')[1].split())
+    assert "a lead, not a proven cause" in advice
+    assert "offer concrete ways out" in advice
+    assert "no rule stands out" in advice
+    assert "closest_candidate" in advice
+    assert "never to be shown as an answer" in advice
     assert "infeasibility_proven" in tools["solve_optimization"].description
     # The field the rule points at is in the result schema an agent is shown.
     properties = tools["solve_optimization"].output_schema["properties"]

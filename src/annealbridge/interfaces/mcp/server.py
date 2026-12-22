@@ -80,6 +80,43 @@ EXAMPLE_PROBLEM: dict = {
     "solver": {"backend": "exact"},
 }
 
+# How to answer a user who knows their own problem but not optimization. Kept
+# apart from the instructions below because the prompts carry the same text:
+# hosts differ in whether they offer prompts at all, so the rules have to be
+# in both places, and one copy cannot drift from the other. The infeasible
+# rule calls the violation counts a lead because that is all they are: when
+# three shifts are to be covered by two people working one each, every
+# constraint is broken equally often, and only the closest candidate shows
+# what goes wrong.
+INFEASIBLE_ANSWER_RULE = """\
+- Either way, name in the user's words the rule that infeasibility shows was
+  broken most often - a lead, not a proven cause - and offer concrete ways
+  out, such as one more person, a later deadline or a rule that may bend.
+  When the rates are equal and no rule stands out, say so and tell which
+  rule its closest_candidate still breaks, such as a shift nobody covers: a
+  diagnosis, never to be shown as an answer.
+"""
+ANSWER_RULES = """\
+Answering a user who knows the problem, not optimization:
+- What "must" hold is a hard rule; "ideally" or "if possible" is a soft one
+  with a weight. Ask only when you cannot tell which is meant.
+- With rules but nothing to score, the objective is still required: write
+  {"direction": "minimize", "linear_terms": []}. Only the relative size of
+  the weights then matters: 1 for an ordinary wish, more for a stressed one.
+- Do not ask the user to confirm the rules before a local solve: solve, then
+  list the rules as you understood them, for the user to correct.
+- Show the result as a table in the user's own terms (people by shifts,
+  machines by time slots), never as variable names.
+- Say for each of the user's rules whether it is kept, read from
+  constraint_evaluations: a rule written as several constraints is kept only
+  if all of them are satisfied, and one met by leaving variables out has no
+  entry there because it always holds.
+- Say which backend ran, why, and whether the result is proven the best in
+  one plain sentence about the method: no backend identifiers, field names
+  or reason codes unless the user asks.
+- Answer in the user's language.
+"""
+
 # Server-level guidance the host shows the agent once, at initialize. It
 # complements the per-tool descriptions (which say *when* to call a tool)
 # with what only the whole server can say: the everyday requests the server
@@ -88,9 +125,9 @@ EXAMPLE_PROBLEM: dict = {
 # a recommendation into the one backend the request carries, which is to
 # run the first usable local one and to ask only before a remote one or when
 # the user wants a say, how to read an
-# "infeasible" result without overstating it, the rules a first document
-# most often breaks, how a large regular problem is written
-# as schema 1.3 templates, and one complete example. Like every
+# "infeasible" result without overstating it, how to answer in the user's own
+# terms, the rules a first document most often breaks, how a large regular
+# problem is written as schema 1.3 templates, and one complete example. Like every
 # recommended_action it names no configuration values and no limits — those
 # come from get_optimization_capabilities, and the reason codes it points at
 # are categorical, so nothing here goes stale when a setting changes.
@@ -141,9 +178,9 @@ same document. The annealbridge://schema resource is the same schema with
 every field's full description (get_optimization_capabilities returns it
 too, as problem_json_schema, when you pass include_schema: true); read it
 when the document needs more than the example below shows.
-Three prompts (pick_subset, assign, schedule_shifts) walk through turning a
-request of one of those shapes into a document, each ending in a complete
-example.
+Four prompts (pick_subset, assign, schedule_shifts, schedule_jobs) walk
+through turning a request of one of those shapes into a document, each ending
+in a complete example.
 The resources under annealbridge://examples/ (knapsack, integer_knapsack,
 assignment, tsp, shift_scheduling, exam_timetabling, factory_scheduling,
 tsp_template) are complete example documents.
@@ -174,7 +211,11 @@ Reading an "infeasible" result:
   recommend_backend lists one as usable (it settles the question), another
   backend or more reads, or relaxing the requirement that infeasibility
   shows was rejected most often.
-
+"""
+    + INFEASIBLE_ANSWER_RULE
+    + "\n"
+    + ANSWER_RULES
+    + """
 Rules a first document most often breaks:
 - Only the fields the problem JSON schema declares exist. A field the schema
   does not declare (at any level) is rejected as UNKNOWN_FIELD naming its

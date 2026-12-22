@@ -348,6 +348,7 @@ async def run_mcp_checks(problems: dict[str, dict]) -> None:
                 assert sorted(prompt.name for prompt in listed_prompts) == [
                     "assign",
                     "pick_subset",
+                    "schedule_jobs",
                     "schedule_shifts",
                 ]
                 listed_resources = (await client.list_resources()).resources

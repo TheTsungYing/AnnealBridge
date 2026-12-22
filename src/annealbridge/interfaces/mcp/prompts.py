@@ -19,7 +19,11 @@ from typing import Annotated
 
 from pydantic import Field
 
-from annealbridge.interfaces.mcp.server import mcp
+from annealbridge.interfaces.mcp.server import (
+    ANSWER_RULES,
+    INFEASIBLE_ANSWER_RULE,
+    mcp,
+)
 
 # Request shape -> the smallest complete document of that shape. Every value
 # is a plain number so the story is readable next to the JSON.
@@ -181,6 +185,96 @@ EXAMPLES: dict[str, dict] = {
         ],
         "solver": {"backend": "exact"},
     },
+    "schedule_jobs": {
+        "version": "1.2",
+        "name": "schedule_jobs",
+        "description": (
+            "Finish a chair and a table within 4 hours (0..3), as early as "
+            "possible in total: the chair is cut (2 hours) and then painted "
+            "(1 hour), the table is only cut (1 hour), and there is one saw. "
+            "One binary per task and start hour; a coefficient is the hour "
+            "the job is finished."
+        ),
+        "variables": [
+            {"name": "chair_cut_0", "type": "binary"},
+            {"name": "chair_cut_1", "type": "binary"},
+            {"name": "chair_paint_2", "type": "binary"},
+            {"name": "chair_paint_3", "type": "binary"},
+            {"name": "table_cut_0", "type": "binary"},
+            {"name": "table_cut_1", "type": "binary"},
+            {"name": "table_cut_2", "type": "binary"},
+            {"name": "table_cut_3", "type": "binary"},
+        ],
+        "objective": {
+            "direction": "minimize",
+            "linear_terms": [
+                {"variable": "chair_paint_2", "coefficient": 3},
+                {"variable": "chair_paint_3", "coefficient": 4},
+                {"variable": "table_cut_0", "coefficient": 1},
+                {"variable": "table_cut_1", "coefficient": 2},
+                {"variable": "table_cut_2", "coefficient": 3},
+                {"variable": "table_cut_3", "coefficient": 4},
+            ],
+        },
+        "constraints": [],
+        "cardinality_constraints": [
+            {
+                "id": "chair_cut_starts_once",
+                "type": "hard",
+                "variables": ["chair_cut_0", "chair_cut_1"],
+                "operator": "==",
+                "rhs": 1,
+            },
+            {
+                "id": "chair_paint_starts_once",
+                "type": "hard",
+                "variables": ["chair_paint_2", "chair_paint_3"],
+                "operator": "==",
+                "rhs": 1,
+            },
+            {
+                "id": "table_cut_starts_once",
+                "type": "hard",
+                "variables": [
+                    "table_cut_0",
+                    "table_cut_1",
+                    "table_cut_2",
+                    "table_cut_3",
+                ],
+                "operator": "==",
+                "rhs": 1,
+            },
+            {
+                "id": "saw_one_job_at_0",
+                "type": "hard",
+                "variables": ["chair_cut_0", "table_cut_0"],
+                "operator": "<=",
+                "rhs": 1,
+            },
+            {
+                "id": "saw_one_job_at_1",
+                "type": "hard",
+                "variables": ["chair_cut_0", "chair_cut_1", "table_cut_1"],
+                "operator": "<=",
+                "rhs": 1,
+            },
+            {
+                "id": "saw_one_job_at_2",
+                "type": "hard",
+                "variables": ["chair_cut_1", "table_cut_2"],
+                "operator": "<=",
+                "rhs": 1,
+            },
+            {
+                "id": "chair_paint_after_cut_1",
+                "type": "hard",
+                "variables": ["chair_cut_1", "chair_paint_2"],
+                "operator": "<=",
+                "rhs": 1,
+            },
+        ],
+        "solver": {"backend": "exact"},
+    },
 }
 
 # The one argument every prompt takes; optional, so a host can offer the
@@ -190,9 +284,11 @@ Request = Annotated[
     Field(description="The user's request in their own words (optional)."),
 ]
 
-# Shared by the three prompts: how a document is finished and which tool
-# runs it. Mirrors the server instructions; it adds no rule of its own.
-_COMMON_TAIL = """\
+# Shared by the four prompts: how a document is finished, which tool runs it
+# and how the result is told to the user. Mirrors the server instructions —
+# the answer rules are the very same text — and adds no rule of its own.
+_COMMON_TAIL = (
+    """\
 Schema version: declare "version": "1.0" when every variable is binary and
 every constraint is a linear one in constraints. If any decision is a bounded
 count rather than yes/no, declare it with "type": "integer" plus integer
@@ -242,10 +338,17 @@ again. Before a remote backend, or when the problem is large, call
 validate_optimization_problem first. When the document needs more than the
 example below shows, read the resource annealbridge://schema or call
 get_optimization_capabilities with include_schema: true; complete example
-documents are under annealbridge://examples/. In the answer, report the
-solution in the user's terms, say which backend ran and, when the result says
-so, that optimality was proven.
+documents are under annealbridge://examples/. In the answer, say which backend
+ran and, when the result says so, that optimality was proven.
+
+When status is "infeasible":
+- Only when infeasibility_proven is true may you say that no solution exists;
+  otherwise say that none was found this time, which proves nothing.
 """
+    + INFEASIBLE_ANSWER_RULE
+    + "\n"
+    + ANSWER_RULES
+)
 
 
 def _render(intro: str, body: str, example_key: str, request: str | None) -> str:
@@ -366,7 +469,7 @@ person could actually work.
 Objective: direction "minimize" with linear_terms whose coefficients express
 how unwelcome each pair is (0 or a small number for a preferred shift, larger
 for a disliked one), or "maximize" with a preference score; if every
-assignment is equally fine, keep every coefficient 0 and let the constraints
+assignment is equally fine, write "linear_terms": [] and let the constraints
 decide.
 
 Constraints, each a cardinality constraint whose variables are person/shift
@@ -380,3 +483,48 @@ preference (someone would rather not work evenings) is a soft constraint over
 those pairs with operator "<=", rhs 0 and a weight that says how much it
 matters relative to the objective."""
     return _render(intro, body, "schedule_shifts", request)
+
+
+@mcp.prompt(
+    name="schedule_jobs",
+    title="Schedule jobs on machines over time",
+    description=(
+        "Guide for a request of the form 'when does each job run on which "
+        "machine' (a production schedule): one binary per task and start slot, "
+        "one job at a time per machine and the order of a job's steps as hard "
+        "cardinality constraints, an early-finish objective, and which tools "
+        "to call. "
+        "Optionally takes the user's request in their own words."
+    ),
+)
+def schedule_jobs(request: Request = None) -> str:
+    intro = (
+        "Shape: decide when each task of each job starts, so that a machine "
+        "works on one job at a time, the steps of a job run in their order, and "
+        "the jobs finish as early as possible."
+    )
+    body = """\
+Variables: divide the time into equal slots (hours, half days) in which every
+task takes a whole number of slots. One binary variable per task and start slot
+(for example chair_cut_0), 1 when that task starts in that slot; a task is one
+step of one job on its machine. Leave out the starts that cannot work: too
+early for the steps before it, too late to finish in time.
+
+Objective: direction "minimize" with one linear term per start slot of each
+job's last task, whose coefficient is the time the job is then finished (start
+plus length), multiplied by the job's importance when some jobs matter more.
+When only lateness counts, the coefficient is the number of slots past the due
+date, 0 when on time.
+
+Constraints, each a hard cardinality constraint over start variables:
+- Each task starts once: one over all its start slots with "==" 1.
+- One job at a time on a machine: for every slot, one over the starts that
+  would occupy the machine in it with "<=" 1. A task of length d occupies slot
+  t when it starts anywhere from t - d + 1 to t.
+- B starts only after A, of length d, has finished: for every slot t, one over
+  the variables "A starts at t or later" and "B starts before t + d" with "<="
+  1. Leave out a slot where either list is empty.
+Never compare weighted sums of start times instead: heuristics rarely satisfy
+that. The resource annealbridge://examples/factory_scheduling is a fuller
+document of this shape; read it before writing a larger one."""
+    return _render(intro, body, "schedule_jobs", request)

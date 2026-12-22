@@ -3,7 +3,7 @@
 # MCP server
 
 This page covers the `annealbridge-mcp` server: how to install it, the four
-tools it exposes alongside its three prompts and nine resources, how to
+tools it exposes alongside its four prompts and nine resources, how to
 configure Claude Desktop and other MCP hosts, the streamable-http transport,
 the MCP Inspector, and when an agent should call each tool.
 
@@ -248,8 +248,8 @@ its first error. The field descriptions in `problem_json_schema` (returned when
 the same purpose one level down. Neither names a configuration value or a
 limit; those come from `get_optimization_capabilities`.
 
-The backend section is the one piece of guidance that is about the agent's
-own behaviour rather than the document: a backend the user named is used as
+Three sections are about the agent's own behaviour rather than the document.
+The first is the backend section: a backend the user named is used as
 given and never substituted; otherwise the agent calls `recommend_backend`
 and, when the first usable entry is a local backend, runs it **without
 asking** — local backends are free, and a question before every solve is a
@@ -274,7 +274,33 @@ backend found no feasible solution this time, which proves nothing: the
 agent says exactly that, never "there is no solution", and offers a next
 step — an exhaustive backend if `recommend_backend` lists one as usable,
 another backend or more reads, or relaxing the requirement that
-`infeasibility` shows was rejected most often.
+`infeasibility` shows was rejected most often. Either way the agent names that
+rule in the user's words and offers concrete ways out, such as one more person
+or a later deadline. It presents the rule as a lead, not as the cause: the
+rates count how often each constraint was broken, and when two people working
+one shift each are to cover three shifts, every constraint is broken equally
+often. In such a tie the agent says that no rule stands out and tells which
+rule the `closest_candidate` still breaks, such as a shift nobody covers, as
+a diagnosis and never as an answer.
+
+An **answering** section is for a user who knows the problem but not
+optimization. What the user says must hold becomes a hard rule and what would
+be nice a soft one with a weight; the agent asks only when it cannot tell
+which is meant. Rules with nothing to score still need an `objective`, written
+with `"linear_terms": []`; only the relative size of the weights then matters,
+so an ordinary wish gets 1 and one the user stresses gets more. The agent does
+not ask the user to confirm the rules before a local solve, which is free: it
+solves, then lists the rules as it understood them, for the user to correct.
+The result is a table in the user's own terms (people by shifts, machines by
+time slots) instead of variable names, followed by whether each of the user's
+rules is kept, read from `constraint_evaluations` — a rule written as several
+constraints is kept only if all of them are satisfied, and one met by leaving
+variables out, such as a start past the deadline, has no entry because it
+always holds. The backend that ran, why, and whether the result is proven the
+best take one plain sentence about the method, without backend identifiers,
+field names or reason codes unless the user asks. All of it is in the user's
+language. Every prompt carries the same text, because not every host offers
+prompts.
 
 The instructions also say where the document format is written down: the
 `problem` parameter of `solve_optimization` publishes the problem schema with
@@ -284,7 +310,7 @@ take that same document, and the `annealbridge://schema` resource (or
 field's full description. They state that a tool takes only the arguments it
 declares, and that solver settings such as the backend belong in the
 document, not in the call (see [Tool arguments](#tool-arguments)). And they
-name the server's other two surfaces — the three [prompts](#prompts) and the
+name the server's other two surfaces — the four [prompts](#prompts) and the
 [resources](#resources) under `annealbridge://` — so an agent that reads
 nothing else still learns they are there.
 
@@ -374,7 +400,7 @@ measurement of what any particular host puts in the model's context.
 
 In 0.5.0 the full problem schema, about 36,200 characters, appeared once in
 each of the three tools that take a `problem`. Since 0.6.0 the instructions have
-grown to 10,205 characters and the total to 73,119. Today the tools measure:
+grown to 11,810 characters and the total to 74,724. Today the tools measure:
 
 | Tool | Characters |
 | --- | ---: |
@@ -738,6 +764,7 @@ solve` does not stop a running shard early (see [CLI](cli.md#solve)).
 | `pick_subset` | Pick a subset within a budget or capacity | which items to take within a budget, weight or capacity (a knapsack) |
 | `assign` | Assign people or jobs to seats, shifts or machines | who does what, or what goes where (an assignment) |
 | `schedule_shifts` | Schedule people to shifts | who works which shift, with coverage, workload limits and preferences (a roster) |
+| `schedule_jobs` | Schedule jobs on machines over time | when each job runs on which machine, one job at a time per machine and the steps of a job in order (a production schedule) |
 
 Each takes one optional string argument, `request`: the user's own words. Given
 one, the rendered prompt opens with that text and the instruction to translate
@@ -746,28 +773,29 @@ the user has typed anything.
 
 What comes back is a single user message: which decisions become variables,
 what the objective and the constraints look like for that shape, which schema
-version to declare, which tools to call and in what order — followed by the
+version to declare, which tools to call and in what order, and how to present
+the result to someone who does not know optimization — followed by the
 smallest complete document of that shape, embedded in full. The guidance
 repeats what the [server instructions](#server-instructions) already say and
 adds no rule of its own; like them it names no configuration value and no
 limit. A test parses each embedded document, validates it against the schema
 and solves it on `exact` to its proven optimum, so the example an agent copies
-is one that runs. The `assign` and `schedule_shifts` documents are version
-`1.2` and write every rule as a cardinality constraint (with `"constraints":
-[]`), since each of their rules only counts chosen pairings; the
-`pick_subset` document stays version `1.0`, its weight limit being a weighted
-sum. The closing part every prompt shares also says when a document is
-better written with [templates](problem-format.md#templates-version-13)
-(version `1.3`) — a request too large or too regular to list entry by
-entry — and points at the `tsp_template` resource, without changing the
-embedded examples, which keep their versions.
+is one that runs. The `assign`, `schedule_shifts` and `schedule_jobs`
+documents are version `1.2` and write every rule as a cardinality constraint
+(with `"constraints": []`), since each of their rules only counts chosen
+variables; the `pick_subset` document stays version `1.0`, its weight limit
+being a weighted sum. The closing part every prompt shares also says when a
+document is better written with
+[templates](problem-format.md#templates-version-13) (version `1.3`) — a
+request too large or too regular to list entry by entry — and points at the
+`tsp_template` resource, without changing the embedded examples, which keep
+their versions.
 
 Each shape also has fuller documents among the [resources](#resources):
 `pick_subset` the `knapsack` and `integer_knapsack` examples, `assign` the
-`assignment` example, and `schedule_shifts` the `shift_scheduling` and
-`exam_timetabling` examples; `factory_scheduling` shows tasks that must follow
-one another, and `tsp_template` shows a whole model written with
-templates.
+`assignment` example, `schedule_shifts` the `shift_scheduling` and
+`exam_timetabling` examples, and `schedule_jobs` the `factory_scheduling`
+example; `tsp_template` shows a whole model written with templates.
 
 A host that supports prompts — Claude Desktop, for one — lists them in its
 input menu. That makes them the one place a user sees what this server is for
@@ -947,7 +975,7 @@ Inspector:
 npx @modelcontextprotocol/inspector annealbridge-mcp
 ```
 
-Either way the Inspector lists the four tools, the three prompts and the eight
+Either way the Inspector lists the four tools, the four prompts and the nine
 resources, shows the tools' generated input/output schemas, and lets you
 submit a problem JSON by hand, render a prompt and read a resource — the
 fastest way to see what an agent will see.

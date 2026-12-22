@@ -124,11 +124,11 @@ claude mcp add annealbridge -- uvx --from "annealbridge[mcp]" annealbridge-mcp
 要求 agent 直接使用排名第一且可用的本機 backend，並在答案中說明用了哪一個、
 為什麼；只有要動用會花額度的遠端 backend，或你要求比較時，才會先詢問你。
 
-如果你的 host 會在輸入選單列出 prompts，其中三個──`pick_subset`、`assign`
-與 `schedule_shifts`──各自帶著 agent 把你自己的句子寫成一種日常請求類型的
-問題文件，再由它求解。server 同時提供 resources：`annealbridge://examples/` 底下的七個範例
-文件，以及 `annealbridge://schema` 的完整問題 schema，agent 可以直接讀完整
-範例或 schema，不必用猜的。
+如果你的 host 會在輸入選單列出 prompts，其中四個──`pick_subset`、`assign`、
+`schedule_shifts` 與 `schedule_jobs`──各自帶著 agent 把你自己的句子寫成一種
+日常請求類型的問題文件，再由它求解。server 同時提供 resources：
+`annealbridge://examples/` 底下的八個範例文件，以及 `annealbridge://schema`
+的完整問題 schema，agent 可以直接讀完整範例或 schema，不必用猜的。
 
 **它不適合什麼。** AnnealBridge 不處理連續（實數）變數、非線性目標函式或非
 線性限制式。只有 `exact` 能證明一個答案是最佳解、或證明不存在可行解，而且它

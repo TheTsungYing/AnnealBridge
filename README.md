@@ -137,13 +137,13 @@ run the first usable local one and say which it used and why, and to ask you
 first only before a remote backend that spends quota or when you asked to
 compare.
 
-If your host lists prompts in its input menu, three of them — `pick_subset`,
-`assign` and `schedule_shifts` — walk the agent from your own sentence to a
-problem document of that everyday shape, which it then solves. The server
-also serves resources: the eight
-example documents under `annealbridge://examples/` and the full problem
-schema at `annealbridge://schema`, so an agent can read a complete example or
-the schema itself instead of guessing.
+If your host lists prompts in its input menu, four of them — `pick_subset`,
+`assign`, `schedule_shifts` and `schedule_jobs` — walk the agent from your own
+sentence to a problem document of that everyday shape, which it then solves.
+The server also serves resources: the eight example documents under
+`annealbridge://examples/` and the full problem schema at
+`annealbridge://schema`, so an agent can read a complete example or the schema
+itself instead of guessing.
 
 **What it is not for.** AnnealBridge does not handle continuous
 (real-valued) variables, non-linear objectives or non-linear constraints.

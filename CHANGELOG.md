@@ -43,6 +43,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   slot, never as an inequality over start times, which heuristics rarely
   satisfy. The instructions also say when to set
   `solver.wall_clock_limit_seconds`.
+- MCP prompt `schedule_jobs`, "Schedule jobs on machines over time": one binary
+  per task and start slot, one job at a time per machine and the steps of a job
+  in order, ending in a complete two-job example that solves to a proven
+  optimum. `factory_scheduling` is its fuller counterpart.
+- The MCP server instructions and every prompt say how to answer a user who
+  does not know optimization: "must" is a hard rule and "ideally" a soft one,
+  asked about only when unclear; no question to confirm the rules before a
+  local solve; the result as a table in the user's terms, whether each rule is
+  kept, and the rules as understood, in the user's language; the backend and
+  the proof of optimality in one plain sentence without identifiers. For an
+  `infeasible` result they add concrete ways out, naming the most often broken
+  rule as a lead rather than the cause, or the one the closest candidate breaks
+  when no rule stands out. They also say how to write rules with nothing to
+  score (`"linear_terms": []`) and which weights to give wishes then.
 
 ### Fixed
 
