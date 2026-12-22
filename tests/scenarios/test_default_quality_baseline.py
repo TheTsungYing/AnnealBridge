@@ -19,9 +19,11 @@ tours), so the constants below cannot drift from the data.
 
 What is pinned:
 
-* with post-processing off (the default) the result is ``success`` but
+* the default (``postprocess`` ``"auto"``) gives exactly what
+  ``repair_local_search`` gives;
+* with post-processing off (``"none"``) the result is ``success`` but
   carries the advisory ``POSTPROCESS_RECOMMENDED``;
-* with ``repair_local_search`` and the same seed the warning is gone, rank 1
+* with the default and the same seed the warning is gone, rank 1
   is never worse than without it, and it reaches the quality thresholds
   below;
 * every returned solution satisfies the hard constraints;
@@ -43,6 +45,7 @@ from annealbridge.orchestration import OptimizationService
 
 RECOMMENDED = "POSTPROCESS_RECOMMENDED"
 ON = "repair_local_search"
+OFF = "none"
 SEED = 3
 
 # --------------------------------------------------------------------------
@@ -338,9 +341,10 @@ SA_THRESHOLDS = {
 
 @pytest.fixture(scope="module", params=sorted(DOCUMENTS))
 def default_pair(request):
-    """``(name, off, on)``: the same instance and seed, post-processing off/on."""
+    """``(name, off, on)``: the same instance and seed, post-processing off
+    and at its default."""
     document = DOCUMENTS[request.param]()
-    return request.param, solve(document), solve(document, postprocess=ON)
+    return request.param, solve(document, postprocess=OFF), solve(document)
 
 
 def no_worse(direction: str, candidate: float, reference: float) -> bool:
@@ -351,6 +355,13 @@ class TestDefaultBackend:
     def test_the_default_backend_is_simulated_annealing(self, default_pair):
         _, off, on = default_pair
         assert off.backend == on.backend == "simulated_annealing"
+
+    def test_the_default_is_repair_and_local_search(self, default_pair):
+        name, _, default = default_pair
+        explicit = solve(DOCUMENTS[name](), postprocess=ON)
+        assert default.solutions == explicit.solutions
+        assert default.attempts[-1].postprocess == explicit.attempts[-1].postprocess
+        assert default.attempts[-1].postprocess is not None
 
     def test_off_succeeds_with_the_recommendation(self, default_pair):
         _, off, _ = default_pair
@@ -397,8 +408,8 @@ def bifurcation_pair():
     document = k60_document()
     backend = "simulated_bifurcation"
     return (
+        solve(document, backend=backend, postprocess=OFF),
         solve(document, backend=backend),
-        solve(document, backend=backend, postprocess=ON),
     )
 
 

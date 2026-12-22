@@ -7,9 +7,58 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **The same document can now give a different, usually better answer.**
+  `solver.postprocess` defaults to `"auto"` instead of `"none"`: on a backend
+  that is not exhaustive (every local heuristic and every remote backend), a
+  problem with a hard constraint has its best samples repaired and locally
+  improved before ranking. With the same seed, solutions, `source`, `energy`
+  (`null` for a produced assignment), `sample_count`, `attempts` and the
+  elapsed time may all differ from 0.6.0, and a successful repair ends the
+  retries, so fewer attempts may run. Set `"postprocess": "none"` to get the
+  previous behaviour exactly. `exact`, and problems without a hard constraint,
+  are unchanged.
+- **Solves can take longer.** Post-processing runs on this machine's CPU for
+  up to a few seconds per attempt on a large problem, remote backends
+  included; it spends no vendor quota. A large problem that ends `infeasible`
+  pays it in every retry and can take about twice as long.
+  `ANNEALBRIDGE_MAX_POSTPROCESS_EVALUATIONS` bounds it.
+- **One more code.** The catalog grows from 66 to 67 codes with the advisory
+  warning `POSTPROCESS_SKIPPED`.
+
+### Added
+
+- `solver.postprocess: "auto"`, the new default. A problem too large for the
+  server's ceilings is solved without post-processing and carries the
+  `POSTPROCESS_SKIPPED` warning; `"repair_local_search"` asked for by name is
+  still refused with `POSTPROCESS_LIMIT`, and so is a
+  `postprocess_candidates` raised above its ceiling under either value.
+- Example `factory_scheduling`, also served as
+  `annealbridge://examples/factory_scheduling`: three jobs with two ordered
+  operations on two machines, the order written as at-most-one cardinality
+  constraints.
+- "Order and timing" in `docs/problem-format.md`, and the same rule in the MCP
+  server instructions: write "B only after A" as at-most-one constraints per
+  slot, never as an inequality over start times, which heuristics rarely
+  satisfy. The instructions also say when to set
+  `solver.wall_clock_limit_seconds`.
+
+### Fixed
+
+- `POSTPROCESS_RECOMMENDED` was missing when the reads agreed on a poor
+  answer: `simulated_bifurcation` could rank the empty selection of a knapsack
+  first, with `success` and no warning. With `"postprocess": "none"` it is now
+  also raised when changing one variable of rank 1 by one gives a better
+  solution that satisfies every hard constraint.
+
 ### Changed
 
-Both changes are internal: for the same request the compiled model and the
+- MCP server instructions, prompts and the `solve_optimization` description
+  tell the agent to leave `solver.postprocess` at its default instead of when
+  to turn it on.
+
+The two changes below are internal: for the same request the compiled model and the
 samples are bit for bit the ones 0.6.0 produced, and no field, code or
 setting changes. Timings were measured on an Intel Core i5-12500 with
 OpenBLAS, before and after on the same machine.

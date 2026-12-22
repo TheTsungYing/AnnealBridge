@@ -165,6 +165,10 @@ class TestSolveMatchesValidate:
 
         validated = service.validate(problem)
         solved = service.solve(problem)
+        # What post-processing says about its own run has no validate part.
+        from_validation = [
+            w for w in solved.warnings if w.code != "POSTPROCESS_LIMIT_REACHED"
+        ]
 
         assert solved.status == "success"
         expected = [
@@ -172,9 +176,9 @@ class TestSolveMatchesValidate:
             for warning in validated.warnings
             if warning.code not in VALIDATE_ONLY_CODES
         ]
-        assert codes(solved) == expected
+        assert [w.code for w in from_validation] == expected
         # Same objects' worth of content, not just the same codes.
-        assert [w.path for w in solved.warnings] == [
+        assert [w.path for w in from_validation] == [
             w.path for w in validated.warnings if w.code not in VALIDATE_ONLY_CODES
         ]
 

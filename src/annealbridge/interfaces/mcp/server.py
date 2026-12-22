@@ -145,8 +145,8 @@ Three prompts (pick_subset, assign, schedule_shifts) walk through turning a
 request of one of those shapes into a document, each ending in a complete
 example.
 The resources under annealbridge://examples/ (knapsack, integer_knapsack,
-assignment, tsp, shift_scheduling, exam_timetabling, tsp_template) are
-complete example documents.
+assignment, tsp, shift_scheduling, exam_timetabling, factory_scheduling,
+tsp_template) are complete example documents.
 
 Choosing solver.backend:
 - If the user named a backend, use it; it is never substituted.
@@ -204,16 +204,23 @@ Rules a first document most often breaks:
   hard constraints must not carry one.
 - Leave solver.penalty_multiplier at its default: hard-constraint penalties
   are managed by the server.
-- solver.postprocess is off ("none") by default. Set it to
-  "repair_local_search" when the backend you run is not exhaustive (any
-  heuristic or remote backend) and the problem has a hard constraint: it
-  repairs and locally improves the best few samples on this server's CPU,
-  at some extra solve time and no vendor quota, and every such solution is
-  re-validated and marked by its source field. Leave it off on an exhaustive
-  backend (its recommend_backend reasons carry an R_EXACT_ code), which
-  ignores it with a PARAMETER_IGNORED warning. If a very large problem is
-  then refused with POSTPROCESS_LIMIT, set it back to "none" and solve
-  again.
+- Leave solver.postprocess at its default, "auto": on a backend that is not
+  exhaustive it repairs and locally improves the best few samples whenever
+  the problem has a hard constraint, on this server's CPU and for no vendor
+  quota; every such solution is re-validated and marked by its source field.
+  A problem too large for it is solved without it and carries a
+  POSTPROCESS_SKIPPED warning. "none" switches it off.
+- Order and timing ("B starts only after A has finished", one job at a time
+  per machine): one binary per task and start slot, "==" 1 over each task's
+  slots. Never compare weighted sums of start times: heuristics rarely
+  satisfy that. For A of length d before B, write for every slot t one hard
+  "<=" 1 cardinality constraint over the variables "A starts at t or later"
+  and "B starts before t + d"; for a machine, one per slot over the starts
+  that would occupy it. Read annealbridge://examples/factory_scheduling
+  first.
+- When the user is waiting on a large problem, set
+  solver.wall_clock_limit_seconds on a local heuristic backend: the solve
+  stops there and returns what it has, with wall_clock_limit_reached.
 
 Templates ("version": "1.3"), for a problem too large or too regular to list
 entry by entry (every city at every tour position, every person on every

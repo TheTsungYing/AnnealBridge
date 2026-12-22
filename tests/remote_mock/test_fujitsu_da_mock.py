@@ -1481,7 +1481,7 @@ class TestServiceStatusMapping:
     def solve_with(self, monkeypatch, fake: FakeDATransport):
         set_key(monkeypatch)
         service = make_da_service(fake)
-        return service.solve(make_problem(backend="fujitsu_da"))
+        return service.solve(make_problem(backend="fujitsu_da", postprocess="none"))
 
     def test_header_rejection_is_a_configuration_error(self, monkeypatch):
         fake = FakeDATransport(

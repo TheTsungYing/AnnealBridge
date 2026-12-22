@@ -480,7 +480,25 @@ def unused_family_variables() -> OptimizationProblem:
     )
 
 
-PROBLEMS: dict[str, Callable[[], OptimizationProblem]] = _merge(
+def _post_processing_off(
+    build: Callable[[], OptimizationProblem],
+) -> Callable[[], OptimizationProblem]:
+    """``build`` with ``solver.postprocess`` spelled out as ``"none"``.
+
+    That was the default when this golden was recorded; the ``expanded``
+    section holds the whole document, solver block included. Stating it
+    keeps the recording comparable now that the default is ``"auto"``.
+    """
+
+    def built() -> OptimizationProblem:
+        problem = build()
+        solver = problem.solver.model_copy(update={"postprocess": "none"})
+        return problem.model_copy(update={"solver": solver})
+
+    return built
+
+
+_BUILDERS: dict[str, Callable[[], OptimizationProblem]] = _merge(
     {"example_tsp_template": example_tsp_template},
     {
         "fixture_assignment_template": fixture_assignment_template,
@@ -496,6 +514,9 @@ PROBLEMS: dict[str, Callable[[], OptimizationProblem]] = _merge(
         "unused_family_variables": unused_family_variables,
     },
 )
+PROBLEMS: dict[str, Callable[[], OptimizationProblem]] = {
+    name: _post_processing_off(build) for name, build in _BUILDERS.items()
+}
 
 # Optima worked out by hand (or stated by the problem's description);
 # recording refuses a golden whose exact solve disagrees. The three not

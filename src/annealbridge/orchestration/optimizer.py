@@ -48,7 +48,9 @@ from annealbridge.orchestration.limits import (
     compiled_variable_limit_error,
     exact_variable_limit_error,
     gate_errors,
+    has_hard_constraint,
     no_compiler_error,
+    plan_postprocess,
     postprocess_limit_errors,
     preference_limit_errors,
     read_preference,
@@ -63,7 +65,7 @@ from annealbridge.orchestration.messages import (
     _wall_clock_limit_warnings,
 )
 from annealbridge.orchestration.policy import ExecutionPolicy
-from annealbridge.orchestration.postprocess import PostprocessRequest
+from annealbridge.orchestration.postprocess import PostprocessRequest, one_step_improves
 from annealbridge.orchestration.progress import (
     ProgressCallback,
     SolveProgress,
@@ -118,9 +120,11 @@ class _AttemptPlan:
     variable_limit: float | int
     budget: _AttemptBudget
     initial_penalty: float | None
-    # Batch 4 (G): None unless post-processing was asked for and the backend
-    # is not exhaustive (postprocess spec §3).
+    # Batch 4 (G): None when post-processing does not run in this solve; see
+    # ``plan_postprocess`` for when it does.
     postprocess: PostprocessRequest | None = None
+    # The POSTPROCESS_SKIPPED warning when ``"auto"`` did not fit a ceiling.
+    postprocess_skipped: SolveError | None = None
 
 
 @dataclass
@@ -155,6 +159,8 @@ class _AttemptState:
     # ``(attempt, limit names)`` of every attempt whose post-processing
     # stopped at a ceiling; folded into one warning (postprocess spec §6).
     postprocess_limits: list[tuple[int, list[str]]] = field(default_factory=list)
+    # The plan's POSTPROCESS_SKIPPED warning, for the finished result.
+    postprocess_skipped: SolveError | None = None
     # Batch 6 (J): the solve's stop condition, None when it has neither a
     # wall-clock limit nor a cancel token (the solve then runs exactly as
     # before); and whether the limit stopped a retry from starting.
@@ -981,24 +987,16 @@ class OptimizationService:
                 scale_source,
                 penalty,
             )
-        # Postprocess spec §3: an exhaustive backend already returned every
-        # assignment, so there is nothing to repair or improve (the
-        # validator warns PARAMETER_IGNORED); decided by the flag, never by
-        # the backend's name.
-        postprocess = None
-        if problem.solver.postprocess != "none" and not backend.capabilities.exhaustive:
-            postprocess = PostprocessRequest(
-                candidates=problem.solver.postprocess_candidates,
-                max_evaluations=int(
-                    self._policy.required_limit("postprocess_evaluations")
-                ),
-            )
+        postprocess, postprocess_skipped = plan_postprocess(
+            problem, backend.capabilities, self._policy
+        )
         return _AttemptPlan(
             compiler=compiler,
             variable_limit=variable_limit,
             budget=budget,
             initial_penalty=penalty,
             postprocess=postprocess,
+            postprocess_skipped=postprocess_skipped,
         )
 
     def _solve_attempt(
@@ -1215,12 +1213,14 @@ class OptimizationService:
         result: SolveResult,
         state: _AttemptState,
     ) -> SolveResult:
-        """Add POSTPROCESS_RECOMMENDED to a result of doubtful quality.
+        """Say when post-processing was skipped, or is worth switching on.
 
-        A warning and nothing else: the status, the solutions and their
-        ranking are untouched and post-processing stays off. The signs are
-        judged by :func:`_postprocess_recommendation` from the counts of
-        the attempt the result comes from; here only whether the advice can
+        POSTPROCESS_SKIPPED when ``"auto"`` did not fit a ceiling, else
+        POSTPROCESS_RECOMMENDED on a result of doubtful quality: warnings
+        and nothing else. The status, the solutions and their ranking are
+        untouched and post-processing stays off. The signs are judged by
+        :func:`_postprocess_recommendation` from the attempt the result
+        comes from and its rank 1; here only whether the advice can
         apply at all, from the request and the backend's declaration (never
         its name): post-processing is off, the backend is not exhaustive (an
         exhaustive one never post-processes, see ``_prepare_attempts``), the
@@ -1229,16 +1229,35 @@ class OptimizationService:
         """
         if result.status not in ("success", "infeasible") or not state.attempts:
             return result
+        if state.postprocess_skipped is not None:
+            return result.model_copy(
+                update={"warnings": [*result.warnings, state.postprocess_skipped]}
+            )
         applicable = (
             problem.solver.postprocess == "none"
             and not backend.capabilities.exhaustive
             and not state.wall_clock_limit_reached
-            and any(
-                constraint.type == "hard" for constraint in problem.all_constraints()
-            )
+            and has_hard_constraint(problem)
         )
+
+        def rank_1_improves() -> bool:
+            # Runs after the attempt loop's own ``try``, and it is advice
+            # only: a failure here must not cost the caller the result.
+            try:
+                return one_step_improves(problem, result.solutions[0].variables)
+            except Exception:
+                logger.warning(
+                    "Problem %s: the rank 1 check failed; no advice given",
+                    problem.name,
+                    exc_info=True,
+                )
+                return False
+
         advice = _postprocess_recommendation(
-            result.status, state.attempts[-1], applicable=applicable
+            result.status,
+            state.attempts[-1],
+            applicable=applicable,
+            one_step_improves=rank_1_improves,
         )
         if not advice:
             return result
@@ -1289,6 +1308,7 @@ class OptimizationService:
             plan = self._prepare_attempts(problem, backend, direction)
             if isinstance(plan, SolveResult):
                 return plan
+            state.postprocess_skipped = plan.postprocess_skipped
             penalty = plan.initial_penalty
             max_attempts = plan.budget.max_attempts
             state.max_attempts = max_attempts

@@ -148,9 +148,16 @@ See [Templates](problem-format.md#templates-version-13) for the full rules.
   zeros, and the cause is not known; on other problems the same encoding
   helped it. An all-zero assignment satisfies every at-most-one, so the
   result is feasible but poor, never wrong. For such problems use
-  `simulated_annealing` or `tabu`, or turn on `solver.postprocess:
-  "repair_local_search"`; see
+  `simulated_annealing` or `tabu`, and leave `solver.postprocess` on, as it is
+  by default; see
   [Problem format](problem-format.md#simulated_bifurcation-and-at-most-one-groups).
+- **Heuristics rarely satisfy an inequality over start times.** "B after A"
+  written as a weighted sum of times usually ends `infeasible` on a schedule
+  of any size; write the forbidden combinations instead, as
+  [Order and timing](problem-format.md#order-and-timing-scheduling) shows.
+- **Post-processing cannot improve a tour.** The default `solver.postprocess`
+  changes at most two variables per step, and going from one permutation to
+  another takes four, so on a TSP it only adds a little time.
 - **`exact`** is a testing and debugging backend, and a ground-truth benchmark
   for the annealer. The state space doubles with every variable, so it is
   limited to small problems.

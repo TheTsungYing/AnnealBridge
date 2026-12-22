@@ -122,7 +122,7 @@ Everything lives under `src/annealbridge/`.
 | `penalty/` | The penalty strategy: objective scale, penalty scale, initial penalty and the doubling ladder |
 | `compiler/` | The BQM compiler (slack and integer encoding), the CQM compiler, and the `decode` step that folds encoding bits back into integer values |
 | `solvers/` | The eight solver backends, the registry, the `SolverBackend` protocol, the read sharding the two `dwave-samplers` backends share (`solvers/sharding.py` — not a backend), and metadata sanitisation / redaction |
-| `orchestration/` | `OptimizationService`, `ExecutionPolicy`, model-type routing, candidate arrays (`candidates.py`), opt-in post-processing over the business variables (`postprocess.py`), result messages (`messages.py`), progress events; re-exports `CancelToken` and `SolveCancelled` for library callers |
+| `orchestration/` | `OptimizationService`, `ExecutionPolicy`, model-type routing, candidate arrays (`candidates.py`), post-processing over the business variables (`postprocess.py`), result messages (`messages.py`), progress events; re-exports `CancelToken` and `SolveCancelled` for library callers |
 | `interrupt.py` (module) | `CancelToken` and `Interrupt`: the wall-clock deadline and the caller's cancellation, polled at checkpoints. Standard library only |
 | `exceptions.py` (module) | The core's exception types, `SolveCancelled` and `TemplatesNotExpandedError` among them |
 | `config/` | `ServerSettings` (the `ANNEALBRIDGE_*` environment) — importable by the interfaces only |

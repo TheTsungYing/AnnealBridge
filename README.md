@@ -140,7 +140,7 @@ compare.
 If your host lists prompts in its input menu, three of them — `pick_subset`,
 `assign` and `schedule_shifts` — walk the agent from your own sentence to a
 problem document of that everyday shape, which it then solves. The server
-also serves resources: the seven
+also serves resources: the eight
 example documents under `annealbridge://examples/` and the full problem
 schema at `annealbridge://schema`, so an agent can read a complete example or
 the schema itself instead of guessing.
@@ -248,21 +248,23 @@ weights and per-backend solver preferences are described in
 `annealbridge export-schema` prints the JSON Schema an agent can use for
 structured output.
 
-Seven ready-to-run examples live in the repository —
+Eight ready-to-run examples live in the repository —
 [knapsack](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/knapsack.json),
 [assignment](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/assignment.json),
 [TSP](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/tsp.json),
 [integer knapsack](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/integer_knapsack.json),
 [shift scheduling](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/shift_scheduling.json),
 [exam timetabling](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/exam_timetabling.json)
-(cardinality constraints) and
+(cardinality constraints),
+[factory scheduling](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/factory_scheduling.json)
+(jobs whose steps must follow one another) and
 [TSP with templates](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/tsp_template.json)
 (the TSP written once over index sets; `annealbridge expand` prints what it
 expands to).
 The installed package carries the same files: `annealbridge example` lists
 them and `annealbridge example knapsack > knapsack.json` saves one (or pipe it
 straight in with `annealbridge example knapsack | annealbridge solve -`); the
-MCP server serves the same seven documents as the resources under
+MCP server serves the same eight documents as the resources under
 `annealbridge://examples/`.
 
 ## How it works
@@ -281,8 +283,9 @@ cardinality constraints. Nothing else. AnnealBridge then, deterministically:
 5. **ranks** the feasible solutions and returns the top *K* with
    per-constraint evaluations.
 
-An opt-in `solver.postprocess` step can also repair and locally improve the
-best samples in the original variables before ranking; what it produces is
+On a backend that is not exhaustive, a problem with a hard constraint also has
+its best samples repaired and locally improved in the original variables before
+ranking (`solver.postprocess`, `"none"` to switch it off); what that produces is
 re-validated like any other candidate and marked by each solution's `source`.
 An optional `solver.wall_clock_limit_seconds` caps how long a solve on a local
 heuristic backend may take: when it runs out, the result holds what was

@@ -65,7 +65,7 @@ def test_worker_count_changes_nothing_but_speed(clean_env):
     # The service's own wall clock is the one thing allowed to differ.
     clock = {
         "elapsed_ms": True,
-        "attempts": {"__all__": {"compile_ms", "solve_ms", "validate_ms"}},
+        "attempts": {"__all__": {"compile_ms", "solve_ms", "validate_ms", "postprocess_ms"}},
     }
     assert serial.model_dump(exclude=clock) == parallel.model_dump(exclude=clock)
     for result in (serial, parallel):

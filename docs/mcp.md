@@ -3,7 +3,7 @@
 # MCP server
 
 This page covers the `annealbridge-mcp` server: how to install it, the four
-tools it exposes alongside its three prompts and eight resources, how to
+tools it exposes alongside its three prompts and nine resources, how to
 configure Claude Desktop and other MCP hosts, the streamable-http transport,
 the MCP Inspector, and when an agent should call each tool.
 
@@ -233,8 +233,11 @@ everything the ones before it do; a
 counting rule — exactly, at most or at least *k* of a set of binary
 variables — written in `cardinality_constraints`, where a hard at-most-one
 needs no slack variable on a bqm backend; integer coefficients on
-inequalities; unknown fields being rejected; when to turn on
-`solver.postprocess`); a short note on
+inequalities; unknown fields being rejected; leaving `solver.postprocess`
+at its default; writing
+[order and timing](problem-format.md#order-and-timing-scheduling) as
+at-most-one constraints, never as an inequality over start times; when to set
+`solver.wall_clock_limit_seconds`); a short note on
 [templates](problem-format.md#templates-version-13) — index sets, parameters,
 variable families and template lists that the server expands, for a problem
 whose rules repeat over sets, with the `tsp_template` example to read; and one
@@ -370,14 +373,15 @@ measurement of what any particular host puts in the model's context.
 | **Total** | **167,981** | **72,486** |
 
 In 0.5.0 the full problem schema, about 36,200 characters, appeared once in
-each of the three tools that take a `problem`. Today the tools measure:
+each of the three tools that take a `problem`. Since 0.6.0 the instructions have
+grown to 10,205 characters and the total to 73,119. Today the tools measure:
 
 | Tool | Characters |
 | --- | ---: |
 | `get_optimization_capabilities` | 6,176 |
 | `validate_optimization_problem` | 4,796 |
 | `recommend_backend` | 5,811 |
-| `solve_optimization` | 46,011 (input schema about 25,600, output schema about 16,500) |
+| `solve_optimization` | 46,131 (input schema about 25,600, output schema about 16,500) |
 
 At a rough four characters per token, the total is in the order of 18,000
 tokens, down from about 42,000; that is an estimate, not a count from any
@@ -671,30 +675,27 @@ Things worth knowing before calling it:
   `WALL_CLOCK_LIMIT_UNSUPPORTED`. It is not the remote option blocks'
   `time_limit_seconds`, which is a run time the vendor spends in full. See
   [Wall-clock limit](problem-format.md#wall-clock-limit).
-- `solver.postprocess: "repair_local_search"` is off by default. It repairs
-  and locally improves the best samples of each attempt in the original
-  variables, on this machine, before ranking; each solution's `source` says
-  whether the solver or post-processing produced it, and
-  `attempts[].postprocess` what it did. It costs local CPU time, not quota.
-  The server instructions give the agent a rule for it: turn it on when the
-  backend that runs is not exhaustive — any heuristic or remote backend —
-  and the problem has a hard constraint, which is where a heuristic's samples
-  are most often infeasible or far from the optimum. An exhaustive backend
-  (one whose `recommend_backend` reasons carry an `R_EXACT_` code, or whose
-  capabilities say `exhaustive: true`) ignores it with a `PARAMETER_IGNORED`
-  warning, so the rule leaves it off there; and a problem too large for it
-  is refused with `POSTPROCESS_LIMIT` before solving, in which case the agent
-  sets it back to `"none"`. The default itself is unchanged: a document that
-  does not mention `postprocess` runs without it. See
+- `solver.postprocess` is `"auto"` by default: on a backend that is not
+  exhaustive — any heuristic or remote backend — it repairs and locally
+  improves the best samples of each attempt whenever the problem has a hard
+  constraint, in the original variables, on this machine, before ranking;
+  each solution's `source` says whether the solver or post-processing
+  produced it, and `attempts[].postprocess` what it did. It costs local CPU
+  time, not quota. The server instructions tell the agent to leave the field
+  alone: a problem too large for it is solved without it, with a
+  `POSTPROCESS_SKIPPED` warning, while `"repair_local_search"` asked for by
+  name is refused there with `POSTPROCESS_LIMIT` and ignored on an exhaustive
+  backend with `PARAMETER_IGNORED`. `"none"` switches it off. See
   [Post-processing](problem-format.md#post-processing).
 - Whatever the `status`, `warnings` holds the same advisory warnings
   `validate_optimization_problem` gives for that backend (`SEED_IGNORED`,
   `PARAMETER_IGNORED`, `LARGE_INTEGER_RANGE`, `SOFT_WEIGHT_SMALL`, ...),
   followed by any warning raised during the run (`REMOTE_RETRIES_DISABLED`,
   `POSTPROCESS_LIMIT_REACHED`, `POSTPROCESS_RECOMMENDED`,
-  `WALL_CLOCK_LIMIT_REACHED`). `POSTPROCESS_RECOMMENDED` is the one to act on
-  when an answer looks weak: the run showed no sign of convergence, or found
-  nothing feasible, with post-processing off (see
+  `POSTPROCESS_SKIPPED`, `WALL_CLOCK_LIMIT_REACHED`).
+  `POSTPROCESS_RECOMMENDED` is the one to act on when post-processing was
+  switched off: the run found nothing feasible, showed no sign of
+  convergence, or ranked first an answer one change would improve (see
   [Warning codes](errors.md#warning-codes)).
   Skipping `validate` therefore never hides them; only an `invalid_problem`
   result carries none. Read them before trusting an answer that looks weaker
@@ -764,7 +765,8 @@ embedded examples, which keep their versions.
 Each shape also has fuller documents among the [resources](#resources):
 `pick_subset` the `knapsack` and `integer_knapsack` examples, `assign` the
 `assignment` example, and `schedule_shifts` the `shift_scheduling` and
-`exam_timetabling` examples; `tsp_template` shows a whole model written with
+`exam_timetabling` examples; `factory_scheduling` shows tasks that must follow
+one another, and `tsp_template` shows a whole model written with
 templates.
 
 A host that supports prompts — Claude Desktop, for one — lists them in its
@@ -783,12 +785,13 @@ then solves with the tools above.
 | `annealbridge://examples/tsp` | Travelling salesman over four cities: a quadratic objective over city/position pairs with hard `== 1` constraints |
 | `annealbridge://examples/shift_scheduling` | Three people onto four shifts: one binary per person/shift pair, a minimized dislike objective, hard `== 1` coverage per shift, hard `<= 2` shifts per person, a hard rest rule and one soft preference with a weight. Schema version `1.0` |
 | `annealbridge://examples/exam_timetabling` | Four exams into three slots, every rule a cardinality constraint: one binary per exam/slot pair, a minimized inconvenience objective, hard `== 1` per exam, hard `<= 1` per slot for exams that share students (no slack variable on a bqm backend) and one soft `<= 1` preference with a weight. Schema version `1.2` |
+| `annealbridge://examples/factory_scheduling` | Three jobs, each cut and then painted, on two machines within five hours: one binary per operation and start hour, a minimized weighted completion time, and the order of the operations written as hard `<= 1` constraints instead of an inequality over start times. Schema version `1.2` |
 | `annealbridge://examples/tsp_template` | The four-city travelling salesman problem of `tsp`, written with templates: two index sets (one cyclic), a distance table, one variable family, a quadratic term template and two cardinality constraint templates, which the server expands into the same 16 variables, 48 terms and 8 constraints. Schema version `1.3` |
 | `annealbridge://schema` | The full `OptimizationProblem` JSON schema, a description on every field |
 
-All eight are served as `application/json`.
+All nine are served as `application/json`.
 
-The seven examples are the repository's [`examples/*.json`](../examples),
+The eight examples are the repository's [`examples/*.json`](../examples),
 shipped inside the package as data files (`annealbridge/interfaces/examples/`)
 because the repository directory never reaches an installed wheel. They are
 the same files the CLI's [`annealbridge example`](cli.md#example) prints, so

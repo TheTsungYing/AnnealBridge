@@ -131,8 +131,12 @@ def route(problem: OptimizationProblem, backend: str, **preferences) -> Optimiza
     ``SolverPreferences.backend`` is a Literal of the shipped names, so the
     preferences are built with ``model_construct`` (defaults still filled
     in), as ``tests/architecture/test_fifth_backend.py`` does.
+    Post-processing is off unless a test asks for it, so "off" here never
+    means the shipped default (``test_postprocess_auto.py`` covers that).
     """
-    solver = SolverPreferences.model_construct(backend=backend, **preferences)
+    solver = SolverPreferences.model_construct(
+        backend=backend, **{"postprocess": "none", **preferences}
+    )
     return problem.model_copy(update={"solver": solver})
 
 
@@ -1070,7 +1074,11 @@ class TestCapabilitiesAndRecommend:
 
     def test_recommend_ignores_the_ceilings_while_off(self):
         payload = knapsack_problem().model_dump(mode="json")
-        payload["solver"] = {"backend": "simulated_annealing", "postprocess_candidates": 101}
+        payload["solver"] = {
+            "backend": "simulated_annealing",
+            "postprocess": "none",
+            "postprocess_candidates": 101,
+        }
         result = OptimizationService().recommend(OptimizationProblem.model_validate(payload))
         for entry in result.recommendations:
             assert "POSTPROCESS_LIMIT" not in codes(entry.blocking), entry.backend

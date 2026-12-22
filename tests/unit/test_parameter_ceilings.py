@@ -519,7 +519,9 @@ class TestPenaltyOverflow:
         backend, service = make_zero_service()
         # ~1e307 after scaling; doubling reaches inf within the 10 retries.
         result = service.solve(
-            make_problem(penalty_multiplier=3.3e306, max_retries=10)
+            make_problem(
+                penalty_multiplier=3.3e306, max_retries=10, postprocess="none"
+            )
         )
 
         assert result.status == "resource_limit_exceeded"
@@ -563,7 +565,9 @@ class TestPenaltyOverflow:
             )
         )
         result = service.solve(
-            make_problem(penalty_multiplier=3.3e306, max_retries=10)
+            make_problem(
+                penalty_multiplier=3.3e306, max_retries=10, postprocess="none"
+            )
         )
 
         assert result.status == "resource_limit_exceeded"
@@ -595,7 +599,9 @@ class TestPenaltyOverflow:
     def test_result_serialises_with_finite_penalties_only(self, warnings_are_errors):
         _, service = make_zero_service()
         result = service.solve(
-            make_problem(penalty_multiplier=3.3e306, max_retries=10)
+            make_problem(
+                penalty_multiplier=3.3e306, max_retries=10, postprocess="none"
+            )
         )
         payload = result.model_dump(mode="json")
         assert all(attempt["penalty"] is not None for attempt in payload["attempts"])

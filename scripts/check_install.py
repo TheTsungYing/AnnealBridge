@@ -64,6 +64,7 @@ BUNDLED_EXAMPLES = [
     "tsp",
     "shift_scheduling",
     "exam_timetabling",
+    "factory_scheduling",
     "tsp_template",
 ]
 MCP_TOOLS = [
@@ -353,6 +354,7 @@ async def run_mcp_checks(problems: dict[str, dict]) -> None:
                 assert sorted(str(resource.uri) for resource in listed_resources) == [
                     "annealbridge://examples/assignment",
                     "annealbridge://examples/exam_timetabling",
+                    "annealbridge://examples/factory_scheduling",
                     "annealbridge://examples/integer_knapsack",
                     "annealbridge://examples/knapsack",
                     "annealbridge://examples/shift_scheduling",

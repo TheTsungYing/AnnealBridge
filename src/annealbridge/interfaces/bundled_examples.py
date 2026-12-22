@@ -101,6 +101,20 @@ EXAMPLES: tuple[BundledExample, ...] = (
         ),
     ),
     BundledExample(
+        name="factory_scheduling",
+        title="Example: factory scheduling with precedence",
+        description=(
+            "A complete problem document scheduling three jobs, each cut and "
+            "then painted, on one cutting and one painting machine within "
+            "five hours: one binary variable per operation and start hour, a "
+            "minimized weighted completion time, hard == 1 per operation, "
+            "hard <= 1 per machine and hour, and 'paint only after cut' "
+            "written as hard <= 1 cardinality constraints, one per hour, "
+            "instead of an inequality over start times. Schema version 1.2. "
+            "The optimum has weighted completion time 23."
+        ),
+    ),
+    BundledExample(
         name="tsp_template",
         title="Example: travelling salesman written with templates",
         description=(

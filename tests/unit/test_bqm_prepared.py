@@ -481,6 +481,8 @@ def retry_problem(load_example):
             seed=0,
             num_reads=100,
             penalty_multiplier=TINY_MULTIPLIER,
+            # A repaired sample would end the retries this file is about.
+            postprocess="none",
         )
     )
 

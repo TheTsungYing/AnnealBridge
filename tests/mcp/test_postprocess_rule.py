@@ -1,18 +1,15 @@
 """The instructions' rule for ``solver.postprocess`` matches what the server does.
 
-The rule tells an agent to write ``"postprocess": "repair_local_search"``
-when the backend that runs is not exhaustive and the problem has a hard
-constraint, and to leave it off on an exhaustive backend. A rule like that
-must never teach an agent to write a document the server warns about or
-refuses, so each clause is checked here against the real behaviour, through
-a real MCP client:
+The rule tells an agent to leave the field at its default, ``"auto"``. A
+rule like that must never teach an agent to write a document the server
+warns about or refuses, so each clause is checked here against the real
+behaviour, through a real MCP client:
 
-* followed on a heuristic backend, it produces no warning;
-* ignored on an exhaustive backend, it produces exactly the warning the rule
-  names — and the way the rule tells the two kinds apart (an ``R_EXACT_``
-  reason code from ``recommend_backend``) is true of every backend;
-* the one refusal it can lead to, ``POSTPROCESS_LIMIT`` on a problem too
-  large for post-processing, is the one the rule gives a way out of;
+* left alone on a heuristic backend, post-processing runs without a warning;
+* left alone on an exhaustive backend, nothing runs and nothing is said,
+  while asking for it by name there is ignored with ``PARAMETER_IGNORED``;
+* on a problem too large for it, the default solves and says
+  ``POSTPROCESS_SKIPPED``, while asking for it by name is refused;
 * the example documents an agent copies from all run on an exhaustive
   backend, and so carry no ``postprocess``.
 """
@@ -24,6 +21,7 @@ from mcp import Client
 
 from annealbridge.interfaces.bundled_examples import example_names
 from annealbridge.interfaces.mcp import mcp, prompts, server
+from annealbridge.models import SolverPreferences
 from annealbridge.orchestration import ExecutionPolicy
 
 pytestmark = pytest.mark.anyio
@@ -56,34 +54,37 @@ async def _local_backends() -> dict[str, dict]:
 def _rule() -> str:
     """The postprocess bullet of the instructions, whitespace collapsed."""
     text = server.SERVER_INSTRUCTIONS
-    start = text.index("- solver.postprocess is off")
-    return " ".join(text[start : text.index("Templates (", start)].split())
+    start = text.index("- Leave solver.postprocess at its default")
+    return " ".join(text[start : text.index("\n- ", start)].split())
 
 
-def test_the_rule_says_when_to_turn_it_on_and_when_not():
+def test_the_rule_says_to_leave_it_alone():
     rule = _rule()
 
-    assert 'off ("none") by default' in rule
-    assert 'Set it to "repair_local_search" when' in rule
+    assert SolverPreferences().postprocess == "auto"
+    assert 'at its default, "auto"' in rule
     assert "not exhaustive" in rule
     assert "hard constraint" in rule
-    assert "Leave it off on an exhaustive backend" in rule
-    assert "R_EXACT_" in rule
-    assert "PARAMETER_IGNORED" in rule
-    # The one refusal the rule can lead to, and the way out of it.
-    assert "POSTPROCESS_LIMIT" in rule
-    assert 'set it back to "none"' in rule
+    assert "POSTPROCESS_SKIPPED" in rule
+    assert '"none" switches it off' in rule
     # The same rule where an agent meets it without the instructions.
     prompt_tail = " ".join(prompts._COMMON_TAIL.split())
-    assert 'set solver.postprocess to "repair_local_search"' in prompt_tail
+    assert 'Leave solver.postprocess at its default, "auto"' in prompt_tail
 
 
 async def test_the_solve_description_carries_the_rule():
     async with Client(mcp) as client:
         tools = {tool.name: tool for tool in (await client.list_tools()).tools}
     description = " ".join(tools["solve_optimization"].description.split())
-    assert 'solver.postprocess to "repair_local_search"' in description
+    assert 'Leave solver.postprocess at its default, "auto"' in description
     assert "not exhaustive" in description
+
+
+def test_the_instructions_teach_precedence_without_comparing_start_times():
+    text = " ".join(server.SERVER_INSTRUCTIONS.split())
+    assert "B starts only after A has finished" in text
+    assert "Never compare weighted sums of start times" in text
+    assert "annealbridge://examples/factory_scheduling" in text
 
 
 async def test_following_the_rule_on_a_heuristic_backend_raises_no_warning():
@@ -94,7 +95,7 @@ async def test_following_the_rule_on_a_heuristic_backend_raises_no_warning():
     ]
     assert heuristics
     for name in heuristics:
-        document = _problem(name, postprocess="repair_local_search")
+        document = _problem(name)
 
         validation = await _call("validate_optimization_problem", {"problem": document})
         result = await _call("solve_optimization", {"problem": document})
@@ -124,7 +125,7 @@ async def test_on_an_exhaustive_backend_it_is_ignored_with_the_named_warning():
         assert [(w["code"], w["path"]) for w in on["warnings"]] == [
             ("PARAMETER_IGNORED", "solver.postprocess")
         ], name
-        # Left off, as the rule says: no warning at all.
+        # Left alone, as the rule says: no warning at all.
         assert off["warnings"] == [], name
 
 
@@ -143,7 +144,7 @@ async def test_an_r_exact_reason_code_marks_exactly_the_exhaustive_backends():
         assert marked is exhaustive[entry["backend"]], entry["backend"]
 
 
-async def test_a_problem_too_large_for_it_is_refused_and_solves_with_it_off():
+async def test_a_problem_too_large_for_it_solves_by_default_and_is_refused_by_name():
     # A ceiling small enough that the three-variable example cannot afford
     # one scan, so the refusal is reached without a large problem.
     server.reset_state(
@@ -159,11 +160,16 @@ async def test_a_problem_too_large_for_it_is_refused_and_solves_with_it_off():
         "solve_optimization",
         {"problem": _problem(heuristic, postprocess="repair_local_search")},
     )
-    retried = await _call("solve_optimization", {"problem": _problem(heuristic)})
+    default = await _call("solve_optimization", {"problem": _problem(heuristic)})
+    off = await _call(
+        "solve_optimization", {"problem": _problem(heuristic, postprocess="none")}
+    )
 
     assert refused["status"] == "resource_limit_exceeded"
     assert [error["code"] for error in refused["errors"]] == ["POSTPROCESS_LIMIT"]
-    assert retried["status"] == "success"
+    assert default["status"] == off["status"] == "success"
+    assert [w["code"] for w in default["warnings"]] == ["POSTPROCESS_SKIPPED"]
+    assert "POSTPROCESS_SKIPPED" not in [w["code"] for w in off["warnings"]]
 
 
 async def test_every_example_document_runs_on_an_exhaustive_backend_without_it():

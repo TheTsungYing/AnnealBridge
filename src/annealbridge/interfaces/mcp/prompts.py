@@ -233,11 +233,9 @@ ignored.
 Tools: if the user named a backend, write it into solver.backend; otherwise
 call recommend_backend and run its first usable entry without asking when
 that is a local backend. Ask first only before a remote backend, which spends
-vendor quota, or when the user wants to compare backends or be consulted. On
-a backend that is not exhaustive, set solver.postprocess to
-"repair_local_search" when the problem has a hard constraint; leave it off on
-an exhaustive backend (the example below runs on one), which ignores it with
-a warning. On a local backend you may call
+vendor quota, or when the user wants to compare backends or be consulted.
+Leave solver.postprocess at its default, "auto", which repairs and improves
+the samples of a backend that is not exhaustive. On a local backend you may call
 solve_optimization directly — an invalid document comes back as
 invalid_problem with every error and a recommended_action, so fix it and solve
 again. Before a remote backend, or when the problem is large, call

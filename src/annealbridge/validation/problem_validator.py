@@ -1438,7 +1438,10 @@ def _is_default(solver: SolverPreferences, field: str) -> bool:
 
 
 def _ignored_parameters(
-    solver: SolverPreferences, caps: SolverCapabilities, model_type: ModelType
+    solver: SolverPreferences,
+    caps: SolverCapabilities,
+    model_type: ModelType,
+    has_hard_constraint: bool,
 ) -> list[tuple[str, str]]:
     """Non-default preferences the backend or the model path will ignore.
 
@@ -1465,8 +1468,9 @@ def _ignored_parameters(
     # Batch 4 (G), postprocess spec §2-§3: post-processing is skipped on an
     # exhaustive backend (it already has every assignment), and its sample
     # count means nothing while it is off. One warning per cause: on an
-    # exhaustive backend the count is not warned about separately.
-    if solver.postprocess != "none" and caps.exhaustive:
+    # exhaustive backend the count is not warned about separately. The
+    # default "auto" asks for nothing there, so it is no cause for a warning.
+    if solver.postprocess == "repair_local_search" and caps.exhaustive:
         ignored.append(
             (
                 "postprocess",
@@ -1474,15 +1478,20 @@ def _ignored_parameters(
                 "is nothing to repair or improve",
             )
         )
-    elif not _is_default(solver, "postprocess_candidates") and (
-        solver.postprocess == "none"
-    ):
-        ignored.append(
-            (
-                "postprocess_candidates",
-                "runs no post-processing while solver.postprocess is none",
+    elif not _is_default(solver, "postprocess_candidates"):
+        if solver.postprocess == "none":
+            reason = "runs no post-processing while solver.postprocess is none"
+        elif caps.exhaustive:
+            reason = "is exhaustive, so solver.postprocess auto runs nothing on it"
+        elif solver.postprocess == "auto" and not has_hard_constraint:
+            reason = (
+                "runs no post-processing for a problem without a hard "
+                "constraint while solver.postprocess is auto"
             )
-        )
+        else:
+            reason = None
+        if reason is not None:
+            ignored.append(("postprocess_candidates", reason))
     return ignored
 
 
@@ -1509,7 +1518,12 @@ def _warn_ignored_parameters(
             )
         )
 
-    for field, reason in _ignored_parameters(solver, caps, model_type):
+    has_hard_constraint = any(
+        constraint.type == "hard" for constraint in problem.all_constraints()
+    )
+    for field, reason in _ignored_parameters(
+        solver, caps, model_type, has_hard_constraint
+    ):
         warnings.append(
             _warning(
                 "PARAMETER_IGNORED",

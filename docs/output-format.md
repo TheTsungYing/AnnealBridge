@@ -118,7 +118,7 @@ Reproducibility:
 | `ranking_score` | number | `objective_value + soft_violation_score` when minimizing, `objective_value − soft_violation_score` when maximizing. The sort key. |
 | `energy` | number \| null | The compiled model's energy. Debugging only. `null` when the backend reported none, and for an assignment post-processing produced (`source` other than `"solver"`): there is no compiled sample behind it, and no energy is computed for it. |
 | `sample_count` | integer | How many rows of this attempt's raw solver output carried this business assignment, before deduplication. Not a confidence measure: on an exhaustive backend every business assignment is enumerated once per combination of the slack and integer-encoding bits, so the count only reflects how many internal variables the compiled model happened to have. `0` for an assignment post-processing produced (`source` other than `"solver"`): the solver never returned it. |
-| `source` | `"solver"` \| `"repaired"` \| `"local_search"` \| `"repaired_local_search"` | Where the assignment came from. `solver`: returned by the backend — always, unless [`solver.postprocess`](problem-format.md#post-processing) is on. `repaired`: an infeasible solver sample greedily repaired to feasibility. `local_search`: a feasible solver sample improved by local search. `repaired_local_search`: repaired, then improved by local search. An assignment the solver also returned is always `solver`. Every source is re-validated and ranked alike. |
+| `source` | `"solver"` \| `"repaired"` \| `"local_search"` \| `"repaired_local_search"` | Where the assignment came from. `solver`: returned by the backend — always, when [post-processing](problem-format.md#post-processing) did not run. `repaired`: an infeasible solver sample greedily repaired to feasibility. `local_search`: a feasible solver sample improved by local search. `repaired_local_search`: repaired, then improved by local search. An assignment the solver also returned is always `solver`. Every source is re-validated and ranked alike. |
 | `hard_constraints_satisfied` | boolean | Always `true` for a returned solution — only feasible candidates are ranked. |
 | `constraint_evaluations` | array of [ConstraintEvaluation](#constraintevaluation) | One entry per constraint, hard and soft: first every entry of `constraints`, then every entry of `cardinality_constraints`, each list in declaration order. |
 
@@ -195,7 +195,7 @@ constraint with a rate below 1 does not imply a feasible candidate exists.
 | `compile_ms` | number \| null | Wall-clock milliseconds the compile stage took. On the BQM path the first attempt's value includes the one-time, penalty-independent preparation that later attempts of the same solve reuse. |
 | `solve_ms` | number \| null | Wall-clock milliseconds the backend call took, network round-trips included on a remote backend. |
 | `validate_ms` | number \| null | Wall-clock milliseconds for decoding, deduplication, re-validation and ranking of the returned samples — post-processing outputs included in the ranking, the post-processing itself excluded. |
-| `postprocess` | [PostprocessStats](#postprocessstats) \| null | What post-processing did in this attempt. `null` when `solver.postprocess` is `"none"` (the default) or the backend is exhaustive; an object whenever it ran, even on an attempt that received no samples (every count is then `0`). |
+| `postprocess` | [PostprocessStats](#postprocessstats) \| null | What post-processing did in this attempt. `null` when it did not run: `solver.postprocess` is `"none"`, the backend is exhaustive, or `"auto"` (the default) found no hard constraint or a problem over the server's ceilings; an object whenever it ran, even on an attempt that received no samples (every count is then `0`). |
 | `postprocess_ms` | number \| null | Wall-clock milliseconds post-processing took: selection, repair and local search, plus re-validating what it produced. Separate from `validate_ms`, never overlapping it. `null` when post-processing did not run. |
 | `wall_clock_limit_reached` | boolean | `true` when `solver.wall_clock_limit_seconds` cut this attempt short: the backend skipped reads it was asked for, or post-processing stopped with work left. Its samples are then a partial, timing-dependent set. `false` otherwise. |
 
@@ -219,7 +219,7 @@ plus validation and bookkeeping, so it is never smaller than their sum.
 
 ### PostprocessStats
 
-What the opt-in post-processing did in one attempt (see
+What post-processing did in one attempt (see
 [Post-processing](problem-format.md#post-processing)). Every count is
 deterministic for a given set of solver samples, unless the wall-clock limit
 stopped it (`wall_clock_limit_reached`).

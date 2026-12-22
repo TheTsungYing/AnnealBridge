@@ -60,9 +60,21 @@ async def test_postprocessed_solve_reports_sources_and_statistics(load_example):
     assert attempt["postprocess_ms"] is not None
 
 
-async def test_default_solve_marks_every_solution_as_the_solvers(load_example):
+async def test_default_solve_post_processes(load_example):
     content = await solve(
         load_example("knapsack.json", backend="simulated_annealing", seed=3)
+    )
+
+    assert content["status"] == "success"
+    assert content["warnings"] == []
+    assert content["attempts"][0]["postprocess"] is not None
+
+
+async def test_solve_with_it_off_marks_every_solution_as_the_solvers(load_example):
+    content = await solve(
+        load_example(
+            "knapsack.json", backend="simulated_annealing", seed=3, postprocess="none"
+        )
     )
 
     assert content["status"] == "success"

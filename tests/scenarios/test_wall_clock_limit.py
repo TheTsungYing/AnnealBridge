@@ -119,7 +119,12 @@ UNFIRED_CASES = [
     # the interrupt in place (tests/scenarios/test_retry.py pins the ladder).
     pytest.param(
         "knapsack.json",
-        {"backend": "simulated_annealing", "num_reads": 100, "penalty_multiplier": 0.01},
+        {
+            "backend": "simulated_annealing",
+            "num_reads": 100,
+            "penalty_multiplier": 0.01,
+            "postprocess": "none",
+        },
         id="sa-retries",
     ),
 ]
@@ -160,6 +165,7 @@ class TestAnUnfiredLimitChangesNothing:
                 seed=11,
                 num_reads=100,
                 penalty_multiplier=0.01,
+                postprocess="none",
                 wall_clock_limit_seconds=1000,
             )
         )

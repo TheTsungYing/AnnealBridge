@@ -183,7 +183,7 @@ Optimality proven: yes
 ```
 
 What the report shows depends on `status`. `success` prints the best solution
-as above, plus a `source:` line when `solver.postprocess` is on and the best
+as above, plus a `source:` line when the best
 solution came from post-processing rather than from the solver; `infeasible`
 prints one line per attempt (penalty, samples received, unique samples,
 feasible samples) — followed, when post-processing ran in that attempt, by a
@@ -548,13 +548,14 @@ the examples, one line each:
 
 ```console
 $ annealbridge example
-knapsack          0/1 knapsack
-integer_knapsack  bounded integer knapsack with a soft constraint
-assignment        assignment (workers to tasks)
-tsp               travelling salesman over four cities
-shift_scheduling  shift scheduling (people to shifts)
-exam_timetabling  exam timetabling with cardinality constraints
-tsp_template      travelling salesman written with templates
+knapsack            0/1 knapsack
+integer_knapsack    bounded integer knapsack with a soft constraint
+assignment          assignment (workers to tasks)
+tsp                 travelling salesman over four cities
+shift_scheduling    shift scheduling (people to shifts)
+exam_timetabling    exam timetabling with cardinality constraints
+factory_scheduling  factory scheduling with precedence
+tsp_template        travelling salesman written with templates
 ```
 
 With a name it prints that example's JSON to stdout exactly as the file holds
@@ -577,7 +578,7 @@ An unknown name lists the available ones on stderr and exits `2`:
 
 ```console
 $ annealbridge example nope
-Error: unknown example 'nope'. Available: knapsack, integer_knapsack, assignment, tsp, shift_scheduling, exam_timetabling, tsp_template
+Error: unknown example 'nope'. Available: knapsack, integer_knapsack, assignment, tsp, shift_scheduling, exam_timetabling, factory_scheduling, tsp_template
 ```
 
 The files are package data (`annealbridge/interfaces/examples/`), so the

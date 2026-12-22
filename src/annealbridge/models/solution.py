@@ -169,7 +169,7 @@ class Solution(BaseModel):
         default="solver",
         description=(
             "Where this assignment came from. solver: returned by the backend "
-            "(always, unless solver.postprocess is on). repaired: an "
+            "(always, when post-processing did not run). repaired: an "
             "infeasible solver sample greedily repaired to feasibility. "
             "local_search: a feasible solver sample improved by local search. "
             "repaired_local_search: repaired, then improved by local search. "
@@ -418,8 +418,10 @@ class SolveAttempt(BaseModel):
     postprocess: PostprocessStats | None = Field(
         default=None,
         description=(
-            "Post-processing statistics for this attempt. Null when "
-            "solver.postprocess is none or the backend is exhaustive."
+            "Post-processing statistics for this attempt. Null when it did "
+            "not run: solver.postprocess is none, the backend is exhaustive, "
+            "or auto found no hard constraint or a problem over the "
+            "server's ceilings."
         ),
     )
     postprocess_ms: float | None = Field(

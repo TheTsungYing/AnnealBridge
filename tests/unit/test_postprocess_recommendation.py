@@ -7,7 +7,9 @@ warning pointing at ``repair_local_search``:
 * ``infeasible`` although the last attempt returned candidates (none of
   them satisfied the hard constraints and nothing tried to repair one);
 * ``success`` with at least 20 samples of which at least 19 in 20 are
-  different assignments (no two reads agree, so no sign of convergence).
+  different assignments (no two reads agree, so no sign of convergence);
+* ``success`` although changing one variable of rank 1 by one already gives a
+  better feasible assignment (reads that agree on a poor answer).
 
 It only ever applies when the backend is not exhaustive, post-processing
 is off, the problem has at least one hard constraint (cardinality and
@@ -16,7 +18,7 @@ It is advice and nothing else: status, solutions, ranking and the request
 are untouched.
 
 Pinned in two layers: the pure ``_postprocess_recommendation`` (every
-threshold and both wordings), then ``OptimizationService.solve`` with
+threshold and every wording), then ``OptimizationService.solve`` with
 backends whose samples a test controls (``FixedSamplesBackend``,
 ``ScriptedInterruptBackend``, ``FakeDeclaredBackend``) and the shipped
 exhaustive ``exact``.
@@ -679,3 +681,58 @@ class TestOrder:
             "REMOTE_RETRIES_DISABLED",
             CODE,
         ]
+
+
+class TestRankOneIsNotALocalOptimum:
+    """Reads that agree look converged; rank 1 itself can still say otherwise."""
+
+    def test_everything_or_nothing_samples_warn(self):
+        # What simulated_bifurcation returned for a 60-item knapsack: "take
+        # everything" (over the capacity) and "take nothing", so the empty
+        # selection was rank 1 of a run whose counts show no doubt at all.
+        rows = [knapsack(), knapsack("a", "b", "c", "d")] * 50
+        _, result = solve_fixed(knapsack_problem(), rows)
+
+        assert result.status == "success"
+        assert result.solutions[0].objective_value == 0
+        assert result.attempts[-1].unique_samples == 2
+        assert codes(result.warnings) == [CODE]
+        assert "not even a local optimum" in result.warnings[0].message
+
+    def test_the_optimum_does_not_warn(self):
+        _, result = solve_fixed(knapsack_problem(), [knapsack("a", "c")] * 50)
+
+        assert result.status == "success"
+        assert result.solutions[0].objective_value == 17
+        assert result.warnings == []
+
+    def test_a_better_but_infeasible_neighbour_does_not_warn(self):
+        # {b, d} weighs 8 of 10: every further item is worth more, none fits.
+        _, result = solve_fixed(knapsack_problem(), [knapsack("b", "d")] * 50)
+
+        assert result.status == "success"
+        assert result.warnings == []
+
+    def test_the_counts_are_read_first(self):
+        def never() -> bool:
+            raise AssertionError("asked although the counts already decide")
+
+        for status, received, unique in (("success", 20, 20), ("infeasible", 4, 2)):
+            assert _postprocess_recommendation(
+                status, attempt(received, unique), applicable=True, one_step_improves=never
+            )
+        assert not _postprocess_recommendation(
+            "success", attempt(100, 2), applicable=False, one_step_improves=never
+        )
+
+    def test_a_failing_check_costs_no_result(self, monkeypatch):
+        def broken(problem, assignment):
+            raise RuntimeError("boom")
+
+        monkeypatch.setattr(
+            "annealbridge.orchestration.optimizer.one_step_improves", broken
+        )
+        _, result = solve_fixed(knapsack_problem(), [knapsack()] * 50)
+
+        assert result.status == "success"
+        assert result.warnings == []

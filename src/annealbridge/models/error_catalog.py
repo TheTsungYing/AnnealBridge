@@ -88,6 +88,16 @@ RECOMMENDED_ACTIONS: dict[str, str] = {
         "them. Lower postprocess_candidates, or ask the operator to raise "
         "max_postprocess_evaluations."
     ),
+    # Advice on a finished solve: ``"auto"`` left post-processing out.
+    "POSTPROCESS_SKIPPED": (
+        "Post-processing would not fit the server's ceilings on this problem, "
+        "so solver.postprocess auto solved without it and the answer may be "
+        "far from the best. If the message names postprocess_candidates, "
+        "lower it to that maximum. Otherwise raise solver.num_reads or "
+        "solver.num_sweeps, reduce the problem, or ask the operator to raise "
+        "max_postprocess_evaluations; set solver.postprocess to none to "
+        "leave it out without this warning."
+    ),
     "WALL_CLOCK_LIMIT_UNSUPPORTED": (
         "The selected backend cannot stop part-way through a solve, so it "
         "cannot honour solver.wall_clock_limit_seconds; remove the field, or "
@@ -195,8 +205,9 @@ RECOMMENDED_ACTIONS: dict[str, str] = {
     # Categorical like every entry here: the counts are in the message.
     "POSTPROCESS_RECOMMENDED": (
         "The run gives no evidence that the search settled on a good answer, "
-        "and post-processing was off. Set solver.postprocess to "
-        "repair_local_search and solve again: infeasible samples are repaired "
+        "and post-processing was off. Set solver.postprocess to auto, which "
+        "runs repair_local_search wherever it fits the server's ceilings, and "
+        "solve again: infeasible samples are repaired "
         "and feasible ones improved by local search, every result still "
         "re-validated against the original problem. If the answer does not "
         "improve, raise solver.num_reads or solver.num_sweeps, or compare "

@@ -813,7 +813,7 @@ class TestSamplerVerdictIsNotTrusted:
         fake = FakeCQMSampler(assignments=[VIOLATOR], feasible_flags=[True])
         service = make_service(fake, allow_remote=True)
 
-        result = service.solve(make_cqm_problem())
+        result = service.solve(make_cqm_problem(postprocess="none"))
 
         assert result.status == "infeasible"
         assert result.solutions == []
@@ -900,7 +900,9 @@ class TestRetryPolicyDoesNotApply:
         service = make_service(
             fake, allow_remote=True, allow_remote_retries=allow_remote_retries
         )
-        return fake, service.solve(make_cqm_problem(max_retries=3))
+        return fake, service.solve(
+            make_cqm_problem(max_retries=3, postprocess="none")
+        )
 
     @pytest.mark.parametrize("allow_remote_retries", [False, True], ids=["off", "on"])
     def test_infeasible_run_makes_one_attempt_and_no_warning(

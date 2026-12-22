@@ -229,22 +229,29 @@ class SolverPreferences(InputModel):
             "ignored on exhaustive backends and on the CQM path."
         ),
     )
-    # Batch 4 (G), postprocess spec 2026-09-23: opt-in repair and
-    # feasibility-preserving local search over the original variables. A
+    # Batch 4 (G), postprocess spec 2026-09-23: repair and
+    # feasibility-preserving local search over the original variables. "auto"
+    # is the default since 2026-12-22, when measurements on mid-size problems
+    # showed the untouched samples far from the optimum. A
     # plain string rather than an options block, so the validator's
     # option-block rule (block name == backend name) never applies to it.
-    postprocess: Literal["none", "repair_local_search"] = Field(
-        default="none",
+    postprocess: Literal["auto", "none", "repair_local_search"] = Field(
+        default="auto",
         description=(
-            "Post-processing of each attempt's samples, off by default. "
+            "Post-processing of each attempt's samples: \"auto\" (the default) "
+            "runs repair_local_search on a non-exhaustive backend when the "
+            "problem has a hard constraint, and \"none\" never runs it. "
+            "Under auto a problem too large for the server's ceilings is "
+            "solved without it, with a POSTPROCESS_SKIPPED warning. "
             '"repair_local_search" takes the best postprocess_candidates '
             "distinct samples, greedily repairs the infeasible ones and moves "
             "the feasible ones to a local optimum by single-variable steps and "
             "pair moves inside shared hard constraints (e.g. a swap within a "
             "one-hot group). Every produced assignment is re-validated against "
             "the original problem and marked by Solution.source; it costs "
-            "local CPU time only. Ignored, with PARAMETER_IGNORED, on an "
-            "exhaustive backend."
+            "local CPU time only. Asked for by name, it is refused with "
+            "POSTPROCESS_LIMIT when it does not fit, and ignored, with "
+            "PARAMETER_IGNORED, on an exhaustive backend."
         ),
     )
     postprocess_candidates: Count = Field(
@@ -253,7 +260,9 @@ class SolverPreferences(InputModel):
             "How many distinct samples per attempt post-processing starts "
             "from, best first. Must be positive and at most the server's "
             "max_postprocess_candidates; ignored (with PARAMETER_IGNORED "
-            'when non-default) while postprocess is "none".'
+            "when non-default) when post-processing does not run: postprocess "
+            'is "none", or "auto" on an exhaustive backend or a problem '
+            "without a hard constraint."
         ),
     )
     # Finite only (2026-09-09 review F-08): ``nan`` would silently disable

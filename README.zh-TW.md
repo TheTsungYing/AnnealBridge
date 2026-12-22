@@ -229,11 +229,12 @@ backend 的 solver 偏好設定，都寫在
 `annealbridge export-schema` 會印出 JSON Schema，agent 可以拿它來做結構化
 輸出。
 
-repository 裡有七個可直接執行的範例：[背包問題](examples/knapsack.json)、
+repository 裡有八個可直接執行的範例：[背包問題](examples/knapsack.json)、
 [指派問題](examples/assignment.json)、[TSP](examples/tsp.json)、
 [整數背包問題](examples/integer_knapsack.json)、
 [排班問題](examples/shift_scheduling.json)、
-[考試排程](examples/exam_timetabling.json)（cardinality 限制式）與
+[考試排程](examples/exam_timetabling.json)（cardinality 限制式）、
+[工廠排程](examples/factory_scheduling.json)（工序有先後順序）與
 [範本版 TSP](examples/tsp_template.json)（在索引集合上只寫一次的 TSP；
 `annealbridge expand` 會印出它展開後的樣子）。安裝好的套件也帶著同樣的檔案：
 `annealbridge example` 會列出它們，`annealbridge example knapsack > knapsack.json`
@@ -254,8 +255,9 @@ agent 產生一個 `OptimizationProblem`：binary 或有界整數變數、線性
    回報的 energy；
 5. 把可行解**排名**，回傳前 K 名，並附上每條限制式的評估結果。
 
-另有預設關閉的 `solver.postprocess`，可在排名前於原始變數上修補並局部改善
-最好的幾個樣本；它產生的解同樣重新驗證，並以每個解的 `source` 標示來源。
+在非窮舉的 backend 上，只要問題含有 hard constraint，預設還會在排名前於原始
+變數上修補並局部改善最好的幾個樣本（`solver.postprocess`，設為 `"none"` 可
+關閉）；它產生的解同樣重新驗證，並以每個解的 `source` 標示來源。
 選用的 `solver.wall_clock_limit_seconds` 可為本機啟發式 backend 的求解設定
 牆鐘時間上限：時間到時回傳已完成的部分，同樣重新驗證並排名，並以
 `wall_clock_limit_reached` 標明。MCP 客戶端取消求解時，求解會跟著停止，

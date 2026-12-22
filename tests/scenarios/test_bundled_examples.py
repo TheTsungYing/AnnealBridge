@@ -8,6 +8,8 @@ installed wheel has); ``tests/mcp/test_resources.py`` holds them equal to
 the repository's ``examples/``.
 """
 
+import itertools
+
 import pytest
 
 from annealbridge.interfaces.bundled_examples import example_names, example_text
@@ -23,6 +25,7 @@ OPTIMA = {
     "tsp": 8.0,
     "shift_scheduling": 7.0,
     "exam_timetabling": 6.0,
+    "factory_scheduling": 23.0,
     "tsp_template": 8.0,
 }
 
@@ -228,3 +231,74 @@ class TestTspTemplate:
             == 48
         )
         assert len(expanded.cardinality_constraints) == len(tsp.constraints) == 8
+
+
+class TestFactoryScheduling:
+    """Three jobs, each cut then painted, on one machine per operation."""
+
+    HOURS = 5
+    CUT = {"a": 2, "b": 1, "c": 1}
+    PAINT = {"a": 1, "b": 2, "c": 1}
+    WEIGHT = {"a": 3, "b": 1, "c": 2}
+
+    def schedules(self) -> list[tuple[int, dict[str, int]]]:
+        """Every schedule that keeps the rules, judged on the start times
+        themselves and not through the document's constraints."""
+
+        def overlap(start: dict, length: dict) -> bool:
+            return any(
+                start[x] < start[y] + length[y] and start[y] < start[x] + length[x]
+                for x, y in itertools.combinations(start, 2)
+            )
+
+        found = []
+        for times in itertools.product(range(self.HOURS), repeat=6):
+            cut = dict(zip("abc", times[:3], strict=True))
+            paint = dict(zip("abc", times[3:], strict=True))
+            if any(
+                paint[j] < cut[j] + self.CUT[j] or paint[j] + self.PAINT[j] > self.HOURS
+                for j in "abc"
+            ):
+                continue
+            if overlap(cut, self.CUT) or overlap(paint, self.PAINT):
+                continue
+            cost = sum(self.WEIGHT[j] * (paint[j] + self.PAINT[j]) for j in "abc")
+            chosen = {f"{j}_cut_{cut[j]}" for j in "abc"} | {
+                f"{j}_paint_{paint[j]}" for j in "abc"
+            }
+            found.append((cost, frozenset(chosen)))
+        return sorted(found, key=lambda entry: entry[0])
+
+    def test_the_document_accepts_exactly_the_valid_schedules(self):
+        problem = _problem("factory_scheduling")
+        solver = problem.solver.model_copy(update={"top_k": 100})
+        result = OptimizationService().solve(problem.model_copy(update={"solver": solver}))
+
+        assert result.optimality_proven is True
+        assert [
+            (s.objective_value, frozenset(k for k, v in s.variables.items() if v))
+            for s in result.solutions
+        ] == self.schedules()
+        # The stated optimum is unique.
+        costs = [cost for cost, _ in self.schedules()]
+        assert costs[0] == OPTIMA["factory_scheduling"] < costs[1]
+
+    def test_precedence_needs_no_slack_and_fits_the_exact_backend(self):
+        problem = _problem("factory_scheduling")
+        result = OptimizationService().validate(problem)
+
+        assert problem.version == "1.2"
+        assert problem.constraints == []
+        assert result.valid is True
+        assert result.estimated_compiled_variables == len(problem.variables) == 20
+
+    @pytest.mark.parametrize(
+        "backend", ["simulated_annealing", "tabu", "simulated_bifurcation"]
+    )
+    def test_every_local_heuristic_finds_a_schedule(self, backend):
+        problem = _problem("factory_scheduling")
+        solver = problem.solver.model_copy(update={"backend": backend, "seed": 1})
+        result = OptimizationService().solve(problem.model_copy(update={"solver": solver}))
+
+        assert result.status == "success"
+        assert result.solutions[0].hard_constraints_satisfied is True

@@ -154,7 +154,7 @@ class TestUnexpectedFailuresBecomeSolverError:
         backend = ScriptedBackend([infeasible, RuntimeError("second attempt died")])
 
         result = make_service(backend, allow_remote_retries=True).solve(
-            make_knapsack(max_retries=2)
+            make_knapsack(max_retries=2, postprocess="none")
         )
 
         assert backend.solve_calls == 2

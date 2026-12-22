@@ -86,6 +86,9 @@ def scripted_service(
 
 
 def on_scripted(**preferences) -> OptimizationProblem:
+    # Off unless asked for: post-processing would repair the scripted samples
+    # and end the retries these tests count.
+    preferences = {"postprocess": "none", **preferences}
     return route(knapsack_problem(), SCRIPTED_INTERRUPT_NAME, **preferences)
 
 

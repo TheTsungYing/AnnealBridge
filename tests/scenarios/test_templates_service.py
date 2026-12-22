@@ -220,7 +220,7 @@ KNAPSACK_TEMPLATE = """
      "operator": "<=", "rhs": 10}
   ],
   "solver": {"backend": "simulated_annealing", "seed": 0, "num_reads": 100,
-             "penalty_multiplier": 0.01}
+             "penalty_multiplier": 0.01, "postprocess": "none"}
 }
 """
 

@@ -28,7 +28,7 @@ from annealbridge.models.reflection import (
     union_members,
 )
 from annealbridge.orchestration.policy import ExecutionPolicy
-from annealbridge.orchestration.postprocess import postprocess_costs
+from annealbridge.orchestration.postprocess import PostprocessRequest, postprocess_costs
 from annealbridge.solvers.base import SolverBackend
 from annealbridge.solvers.metadata import redact
 
@@ -271,6 +271,34 @@ def preference_limit_errors(
     return errors
 
 
+def has_hard_constraint(problem: OptimizationProblem) -> bool:
+    """Whether any constraint, cardinality ones included, is hard."""
+    return any(constraint.type == "hard" for constraint in problem.all_constraints())
+
+
+def postprocess_applies(
+    problem: OptimizationProblem, capabilities: SolverCapabilities
+) -> bool:
+    """Whether ``solver.postprocess`` asks for post-processing on this backend.
+
+    Never on an exhaustive backend, which already returns every assignment.
+    ``"auto"`` asks for it when the problem has a hard constraint: that is
+    where a penalty model leaves samples to repair or improve. Decided by
+    the capability flag, never by the backend's name; the ceilings are
+    checked separately.
+    """
+    choice = problem.solver.postprocess
+    if choice == "none" or capabilities.exhaustive:
+        return False
+    return choice != "auto" or has_hard_constraint(problem)
+
+
+def _default_candidates(problem: OptimizationProblem) -> bool:
+    preferences = problem.solver
+    default = type(preferences).model_fields["postprocess_candidates"].default
+    return preferences.postprocess_candidates == default
+
+
 def postprocess_limit_errors(
     problem: OptimizationProblem,
     capabilities: SolverCapabilities,
@@ -280,7 +308,10 @@ def postprocess_limit_errors(
 
     Checked only when post-processing is requested and the backend is not
     exhaustive (where it does not run), so a problem that leaves it off is
-    never refused because of it. Two ceilings, both under
+    never refused because of it. ``"auto"`` asks for it only where it fits,
+    so the one thing refused there is a ``postprocess_candidates`` the
+    caller raised above the ceiling; whatever else does not fit is skipped
+    with a warning (:func:`plan_postprocess`). Two ceilings, both under
     POSTPROCESS_LIMIT: ``postprocess_candidates`` against
     ``max_postprocess_candidates``, and the per-attempt setup plus one
     neighbourhood scan (:func:`postprocess_costs`, which depend on the
@@ -290,11 +321,14 @@ def postprocess_limit_errors(
     to the service, not to a backend. Never clamps.
     """
     preferences = problem.solver
-    if preferences.postprocess == "none" or capabilities.exhaustive:
+    if not postprocess_applies(problem, capabilities):
         return []
     errors: list[SolveError] = []
+    auto = preferences.postprocess == "auto"
     candidates_maximum = policy.required_limit("postprocess_candidates")
-    if preferences.postprocess_candidates > candidates_maximum:
+    if preferences.postprocess_candidates > candidates_maximum and not (
+        auto and _default_candidates(problem)
+    ):
         errors.append(
             limit_error(
                 "POSTPROCESS_LIMIT",
@@ -303,6 +337,8 @@ def postprocess_limit_errors(
                 candidates_maximum,
             )
         )
+    if auto:
+        return errors
     budget = int(policy.required_limit("postprocess_evaluations"))
     if postprocess_costs(problem, budget) is None:
         errors.append(
@@ -318,6 +354,53 @@ def postprocess_limit_errors(
             )
         )
     return errors
+
+
+def plan_postprocess(
+    problem: OptimizationProblem,
+    capabilities: SolverCapabilities,
+    policy: ExecutionPolicy,
+) -> tuple[PostprocessRequest | None, SolveError | None]:
+    """What post-processing a solve runs: ``(request, skipped warning)``.
+
+    Called once :func:`postprocess_limit_errors` has passed, so an explicit
+    ``"repair_local_search"`` is known to fit. ``"auto"`` is checked against
+    the same two ceilings here: a problem that does not fit is solved
+    without post-processing, and the POSTPROCESS_SKIPPED warning says so --
+    the caller never asked for it by name, so refusing the solve would be
+    wrong, and leaving it out unsaid would hide it.
+    """
+    preferences = problem.solver
+    if not postprocess_applies(problem, capabilities):
+        return None, None
+    budget = int(policy.required_limit("postprocess_evaluations"))
+    if preferences.postprocess == "auto":
+        candidates_maximum = policy.required_limit("postprocess_candidates")
+        reason = None
+        if preferences.postprocess_candidates > candidates_maximum:
+            reason = (
+                f"the default postprocess_candidates "
+                f"{preferences.postprocess_candidates} exceeds the server "
+                f"maximum of {candidates_maximum:g}"
+            )
+        elif postprocess_costs(problem, budget) is None:
+            reason = (
+                f"setting it up plus one neighbourhood scan would cost more "
+                f"than the server maximum of {budget} evaluations per attempt"
+            )
+        if reason is not None:
+            return None, catalog_error(
+                "POSTPROCESS_SKIPPED",
+                f"solver.postprocess is auto and post-processing was skipped: "
+                f"{reason}; the solutions are the backend's own samples, "
+                f"neither repaired nor improved",
+            )
+    return (
+        PostprocessRequest(
+            candidates=preferences.postprocess_candidates, max_evaluations=budget
+        ),
+        None,
+    )
 
 
 def policy_gate_errors(

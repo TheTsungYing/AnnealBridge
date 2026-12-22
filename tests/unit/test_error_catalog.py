@@ -87,6 +87,8 @@ EXPECTED_CODES = [
     # off; raised by the service through catalog_error, never by the
     # validator.
     "POSTPROCESS_RECOMMENDED",
+    # solver.postprocess "auto" left post-processing out over a ceiling.
+    "POSTPROCESS_SKIPPED",
     # Roadmap batch 5: schema errors, a document that does not fit the
     # problem schema (interfaces/problem_input.py).
     "UNKNOWN_FIELD",
@@ -138,7 +140,7 @@ class TestRecommendedActions:
         assert set(RECOMMENDED_ACTIONS) == set(EXPECTED_CODES)
 
     def test_expected_codes_are_unique(self):
-        assert len(EXPECTED_CODES) == len(set(EXPECTED_CODES)) == 66
+        assert len(EXPECTED_CODES) == len(set(EXPECTED_CODES)) == 67
 
 
 class TestRetryableCodes:

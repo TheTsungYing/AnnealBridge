@@ -35,6 +35,8 @@ class TestSimulatedAnnealingRetry:
             seed=SEED,
             num_reads=100,
             penalty_multiplier=TINY_MULTIPLIER,
+            # A repaired sample would end the retries at attempt 1.
+            postprocess="none",
         )
         return OptimizationService().solve(problem)
 

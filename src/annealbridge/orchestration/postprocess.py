@@ -1,4 +1,4 @@
-"""Opt-in post-processing over the original variables (batch 4 G).
+"""Post-processing over the original variables (batch 4 G).
 
 Postprocess spec 2026-09-23 (``.ai-docs/annealbridge_postprocess_spec_2026-09-23.md``),
 gated by the experiment in ``.ai-docs/postprocess_exp_2026-09-23/``: the best
@@ -284,8 +284,10 @@ class _Neighbourhood:
         self,
         problem: OptimizationProblem,
         variables: list[str],
-        pair_limit: int,
+        pair_limit: int | None,
     ) -> None:
+        # ``pair_limit`` caps the pair moves; None leaves them out, so only
+        # single-variable moves are scanned (see :func:`one_step_improves`).
         self.problem = problem
         self.variables = variables
         n = len(variables)
@@ -369,7 +371,11 @@ class _Neighbourhood:
         self.single_chunks = _chunks(degree, _ENTRY_CHUNK, max(n, 1))
 
         # Pair moves: variables sharing a hard constraint, in (i, j) order.
-        pair_keys = _hard_pairs(constraints, column, pair_limit)
+        pair_keys = (
+            np.zeros(0, dtype=np.int64)
+            if pair_limit is None
+            else _hard_pairs(constraints, column, pair_limit)
+        )
         if pair_keys is None:
             raise ValueError("post-processing pair moves exceed the evaluation budget")
         self.num_pairs = len(pair_keys)
@@ -746,6 +752,26 @@ def _local_search(
             return st, step, None
         hood.apply(st, move)
     return st, _STEP_FACTOR * hood.n, "steps"
+
+
+def one_step_improves(problem: OptimizationProblem, assignment: dict[str, int]) -> bool:
+    """Whether changing one variable by ±1 beats the feasible ``assignment``.
+
+    True only when the changed assignment satisfies every hard constraint
+    (re-validated against the original problem) and has a better ranking
+    cost: ``assignment`` is then not even a local optimum, whatever the
+    samples it came from look like. Single-variable moves only, so the work
+    is linear in the size of the problem. Reads, never changes, both.
+    """
+    problem.require_expanded("one_step_improves")
+    variables = [variable.name for variable in problem.variables]
+    hood = _Neighbourhood(problem, variables, None)
+    state = hood.state(np.array([assignment[name] for name in variables], dtype=np.int64))
+    move = hood.best_search(state)
+    if move is None:
+        return False
+    hood.apply(state, move)
+    return bool(validate_batch(problem, variables, state.x[None, :]).feasible[0])
 
 
 def run_postprocess(

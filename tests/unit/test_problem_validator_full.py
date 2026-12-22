@@ -1372,6 +1372,7 @@ class TestIgnoredParameters:
                     exhaustive=True,
                 ),
                 "bqm",
+                True,
             )
             == []
         )
@@ -1381,6 +1382,7 @@ class TestIgnoredParameters:
             SolverPreferences(penalty_multiplier=3.0, max_retries=1),
             caps(supported_model_types=["cqm"]),
             "cqm",
+            True,
         ) == [
             ("penalty_multiplier", "applies no hard penalty on the CQM path"),
             (
@@ -1391,7 +1393,7 @@ class TestIgnoredParameters:
 
     def test_exhaustive_backend_ignores_retries_on_the_bqm_path(self):
         assert problem_validator._ignored_parameters(
-            SolverPreferences(max_retries=1), caps(exhaustive=True), "bqm"
+            SolverPreferences(max_retries=1), caps(exhaustive=True), "bqm", True
         ) == [("max_retries", "is exhaustive, so a retry can never surface new samples")]
 
     def test_unsupported_reads_and_sweeps(self):
@@ -1399,6 +1401,7 @@ class TestIgnoredParameters:
             SolverPreferences(num_reads=50, num_sweeps=10),
             caps(supports_num_reads=False, supports_num_sweeps=False),
             "bqm",
+            True,
         ) == [
             ("num_reads", "does not take a number of reads"),
             ("num_sweeps", "does not take a number of sweeps"),
@@ -1416,6 +1419,7 @@ class TestIgnoredParameters:
                 supported_model_types=["cqm"],
             ),
             "cqm",
+            True,
         ) == [
             ("num_reads", "does not take a number of reads"),
             ("num_sweeps", "does not take a number of sweeps"),
@@ -1435,6 +1439,34 @@ class TestIgnoredParameters:
                 ),
                 caps(),
                 "bqm",
+                True,
             )
             == []
         )
+
+    @pytest.mark.parametrize(
+        ("postprocess", "exhaustive", "hard", "reason"),
+        [
+            ("none", False, True, "while solver.postprocess is none"),
+            ("none", True, True, "while solver.postprocess is none"),
+            ("auto", True, True, "is exhaustive"),
+            ("auto", False, False, "without a hard constraint"),
+            ("auto", False, True, None),
+            ("repair_local_search", False, False, None),
+        ],
+    )
+    def test_postprocess_candidates_without_a_post_processing_run(
+        self, postprocess, exhaustive, hard, reason
+    ):
+        ignored = problem_validator._ignored_parameters(
+            SolverPreferences(postprocess=postprocess, postprocess_candidates=5),
+            caps(exhaustive=exhaustive),
+            "bqm",
+            hard,
+        )
+        if reason is None:
+            assert ignored == []
+        else:
+            ((field, text),) = ignored
+            assert field == "postprocess_candidates"
+            assert reason in text

@@ -1,5 +1,6 @@
 """Solve result message wording (split out of ``optimizer.py``)."""
 
+from collections.abc import Callable
 from typing import Literal
 
 from annealbridge.models import (
@@ -184,7 +185,11 @@ _UNCONVERGED_DISTINCT_DENOMINATOR = 20
 
 
 def _postprocess_recommendation(
-    status: str, attempt: SolveAttempt | None, *, applicable: bool
+    status: str,
+    attempt: SolveAttempt | None,
+    *,
+    applicable: bool,
+    one_step_improves: Callable[[], bool] | None = None,
 ) -> list[SolveError]:
     """At most one POSTPROCESS_RECOMMENDED for a result of doubtful quality.
 
@@ -198,7 +203,7 @@ def _postprocess_recommendation(
     and its sample counts describe a partial run). ``attempt`` is the
     attempt the result comes from: the successful one, or the last.
 
-    Two signs, both read from that attempt's own counts:
+    Three signs, the first two read from that attempt's own counts:
 
     * ``infeasible`` although candidates came back: none of them was
       feasible and nothing tried to repair one;
@@ -207,7 +212,13 @@ def _postprocess_recommendation(
       and rank 1 is simply the best of an unconverged sample. The share of
       feasible samples is deliberately not used -- a penalty model can
       return almost only feasible assignments and still be far from the
-      optimum.
+      optimum;
+    * ``success`` although changing a single variable of rank 1 already gives
+      a better feasible assignment (``one_step_improves``, asked only when
+      the counts show nothing). Reads that all agree look converged, yet
+      they can agree on a poor answer: a backend that returned nothing but
+      "take everything" and "take nothing" for a knapsack ranks the empty
+      selection first.
 
     Pure, so each wording and each threshold can be pinned by a test.
     """
@@ -233,6 +244,15 @@ def _postprocess_recommendation(
             "shows no sign of convergence and rank 1 may be far from the best "
             "feasible solution; post-processing is off (solver.postprocess is "
             "none), so no sample was repaired or improved"
+        )
+    elif (
+        status == "success" and one_step_improves is not None and one_step_improves()
+    ):
+        message = (
+            "Changing a single variable of rank 1 by one already gives a better "
+            "solution that satisfies every hard constraint, so rank 1 is not "
+            "even a local optimum; post-processing is off (solver.postprocess "
+            "is none), so no sample was repaired or improved"
         )
     else:
         return []

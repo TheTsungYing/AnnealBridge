@@ -116,7 +116,11 @@ class FakeUnavailableBackend:
 def make_zero_infeasible_problem(
     backend: str = "dwave_qpu", **solver_overrides
 ) -> OptimizationProblem:
-    """maximize 2a + b s.t. a + b >= 1, so the all-zero sample is infeasible."""
+    """maximize 2a + b s.t. a + b >= 1, so the all-zero sample is infeasible.
+
+    Post-processing is off unless asked for: it would repair that sample,
+    and these tests are about what an infeasible attempt leads to.
+    """
     return OptimizationProblem.model_validate(
         {
             "name": "service remote retry problem",
@@ -140,7 +144,7 @@ def make_zero_infeasible_problem(
                     "rhs": 1,
                 }
             ],
-            "solver": {"backend": backend, **solver_overrides},
+            "solver": {"backend": backend, "postprocess": "none", **solver_overrides},
         }
     )
 

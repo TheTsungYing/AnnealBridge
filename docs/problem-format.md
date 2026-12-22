@@ -658,9 +658,46 @@ on one weighted set-packing problem (maximize) its samples collapsed to nearly
 all zeros, and the cause is not understood. An all-zero assignment satisfies
 every at-most-one, so such a result is feasible but poor, never wrong. For a
 packing-style maximize problem with many at-most-one groups, prefer
-`simulated_annealing` or `tabu`, or turn on
-[`repair_local_search`](#post-processing); see
-[Limitations](limitations.md).
+`simulated_annealing` or `tabu`, and keep [post-processing](#post-processing)
+on, as it is by default; see [Limitations](limitations.md).
+
+### Order and timing (scheduling)
+
+"B starts only after A has finished" looks like an inequality over start
+times: `Σ t·B_t − Σ t·A_t >= d`. It is a valid document, and a poor one: on a
+BQM backend it needs slack variables and couples every start of one task with
+every start of the other through products of times, and heuristics rarely
+satisfy it. State the forbidden combinations instead.
+
+Use one binary per task and start slot, 1 when the task starts in that slot,
+and three kinds of hard cardinality constraint, all without slack on a BQM
+backend:
+
+- **Each task starts once**: `==` 1 over the task's start slots. Leave out the
+  slots that cannot work (too early for the tasks before it, too late to
+  finish), which also keeps the problem small.
+- **A, taking `d` slots, before B**: for every slot `t`, `<=` 1 over the
+  variables "A starts at `t` or later" and "B starts before `t + d`". If both
+  held, B would start before A had finished. A slot where either list is empty
+  needs no constraint.
+- **One task at a time on a machine**: for every slot `t`, `<=` 1 over the
+  starts that would occupy the machine at `t` — for a task of length `d`, the
+  starts at `t − d + 1` to `t`.
+
+With A taking two slots, A starting at 0, 1 or 2 and B at 2, 3 or 4, "B after
+A" is two constraints:
+
+```json
+{"id": "b_after_a_1", "type": "hard", "variables": ["A_1", "A_2", "B_2"], "operator": "<=", "rhs": 1},
+{"id": "b_after_a_2", "type": "hard", "variables": ["A_2", "B_2", "B_3"], "operator": "<=", "rhs": 1}
+```
+
+[examples/factory_scheduling.json](../examples/factory_scheduling.json) is a
+complete document written this way. The difference shows with size: on a
+generated job shop with 6 jobs of 4 operations, 36 slots and 516 variables,
+`simulated_annealing` and `tabu` found no feasible schedule for the inequality
+form within 15 seconds, post-processing on, while both found one for this form
+in a few seconds.
 
 ## Templates (version 1.3)
 
@@ -1196,8 +1233,8 @@ The `solver` block is optional; every field has a default.
 | `seed` | integer \| null | `null` | Random seed. A backend that does not support seeding raises the `SEED_IGNORED` warning. A backend that declares a seed range — its own sampler's rule, so it differs per backend (`simulated_annealing`: `0`–`2147483647`; `tabu` and `simulated_bifurcation`: `0`–`4294967295`) — refuses a seed outside it with `INVALID_SOLVER_PREFERENCE`. |
 | `top_k` | integer > 0 | `5` | Maximum number of ranked solutions to return. Bounded by policy (`TOP_K_LIMIT`). |
 | `max_retries` | integer >= 0 | `3` | Additional attempts with a doubled hard penalty when no feasible solution was found. Bounded by policy (`RETRY_LIMIT`). |
-| `postprocess` | `"none"` \| `"repair_local_search"` | `"none"` | Opt-in post-processing of each attempt's samples in the original variables: repair the infeasible ones, then move the feasible ones to a local optimum. Runs locally; ignored on an exhaustive backend. See [Post-processing](#post-processing). |
-| `postprocess_candidates` | integer > 0 | `10` | How many distinct samples per attempt post-processing starts from, best first. Bounded by policy (`POSTPROCESS_LIMIT`) while `postprocess` is on; ignored while it is `"none"`. |
+| `postprocess` | `"auto"` \| `"none"` \| `"repair_local_search"` | `"auto"` | Post-processing of each attempt's samples in the original variables: repair the infeasible ones, then move the feasible ones to a local optimum. `"auto"` runs it on a non-exhaustive backend when the problem has a hard constraint, `"none"` never. Runs locally. See [Post-processing](#post-processing). |
+| `postprocess_candidates` | integer > 0 | `10` | How many distinct samples per attempt post-processing starts from, best first. Bounded by policy (`POSTPROCESS_LIMIT`) when post-processing runs; ignored when it does not. |
 | `penalty_multiplier` | finite number > 0 | `2.0` | Multiplier applied to `penalty_scale` for the first attempt. |
 | `wall_clock_limit_seconds` | finite number > 0 \| null | `null` | Upper bound on the solve's wall-clock time on this server, in seconds; `null` sets no limit. A ceiling that stops the solve early, not a budget to spend. Only accepted on a backend whose capabilities declare `supports_interrupt`. See [Wall-clock limit](#wall-clock-limit). |
 | `simulated_bifurcation` | object \| null | `null` | Options for the `simulated_bifurcation` backend. |
@@ -1215,14 +1252,37 @@ A parameter the chosen backend cannot use is not an error: it raises the
 `PARAMETER_IGNORED` warning (for example `num_sweeps` on a backend that takes
 no sweeps, `penalty_multiplier` / `max_retries` on the CQM path, which
 applies no hard penalty, `max_retries` on an exhaustive backend such as
-`exact`, where a retry can never surface new samples, `postprocess` on an
-exhaustive backend, or `postprocess_candidates` while `postprocess` is
-`"none"`). Filling in an option block that does not belong to the selected
+`exact`, where a retry can never surface new samples, `"postprocess":
+"repair_local_search"` on an exhaustive backend, or `postprocess_candidates`
+when post-processing does not run). Filling in an option block that does not belong to the selected
 backend raises the same warning. Only a non-default value triggers it.
 
 ### Post-processing
 
-`"postprocess": "repair_local_search"` adds one step to every attempt, after
+`solver.postprocess` decides whether the best samples are repaired and
+improved before they are ranked:
+
+- `"auto"`, the default, runs the step on a backend that is not exhaustive
+  when the problem has at least one hard constraint, cardinality and
+  template-generated ones included. Without a hard constraint, or on an
+  exhaustive backend, nothing runs and nothing is said. A problem too large
+  for the ceilings below is solved without the step, and the
+  [`POSTPROCESS_SKIPPED`](errors.md#warning-codes) warning says so.
+- `"repair_local_search"` asks for it by name: it also runs without a hard
+  constraint, and a problem that does not fit the ceilings is refused.
+- `"none"` never runs it, which was the default up to version 0.6.0.
+
+It became the default because the samples alone were often far from the
+optimum. With `simulated_annealing`, seed 3 and everything else at its
+default, a 60-item knapsack went from 499 to 655 (optimum 667, maximize) and a
+140-variable roster from 101 to 49 (optimum 48, minimize); an 8-city tour was
+already optimal without it. `tests/scenarios/test_default_quality_baseline.py`
+holds the default to a quality threshold on these three. The price is time:
+usually a fraction of a second, a few seconds per attempt on a large problem,
+and again in every retry, so a large problem that ends `infeasible` can take
+about twice as long to say so. `wall_clock_limit_seconds` bounds it.
+
+In every attempt the step comes after
 the samples are decoded and re-validated and before they are ranked. It works
 on the business variables only — never on slack bits, encoding bits or the
 hard penalty — and always runs on this machine, so on a remote backend it
@@ -1261,26 +1321,25 @@ plays no part. A produced assignment is marked by
 Rank 1 may therefore be an assignment the solver never returned. What the step
 did in each attempt is in [`attempts[].postprocess`](output-format.md#postprocessstats).
 
-Post-processing stays off unless the problem asks for it. When it is off and
-a run on a non-exhaustive backend gives reason to doubt the answer of a
-problem with hard constraints — nothing feasible came back, or nearly every
-sample is a different assignment — the result carries the advisory
+With `"none"`, a run on a non-exhaustive backend that gives reason to doubt
+the answer of a problem with hard constraints — nothing feasible came back,
+nearly every sample is a different assignment, or changing one variable of
+rank 1 by one already gives a better feasible solution — carries the advisory
 [`POSTPROCESS_RECOMMENDED`](errors.md#warning-codes) warning. Nothing is switched
-on for you: the warning only says that solving again with
-`"postprocess": "repair_local_search"` is worth trying.
+on for you.
 
-- **Off by default.** With `"none"` nothing runs and every solution carries
-  `source: "solver"`. A non-default `postprocess_candidates` then raises
-  `PARAMETER_IGNORED` and is not checked against any ceiling.
-- **Ignored on an exhaustive backend.** `exact` already returns every
-  assignment, so there is nothing to repair or improve: `solver.postprocess`
-  raises `PARAMETER_IGNORED` (and `postprocess_candidates` no separate
-  warning), `attempts[].postprocess` stays `null`, and no ceiling is checked.
+- **When it does not run**, every solution carries `source: "solver"` and
+  `attempts[].postprocess` is `null`. A non-default `postprocess_candidates`
+  then raises `PARAMETER_IGNORED` and is not checked against any ceiling.
+- **Never on an exhaustive backend.** `exact` already returns every
+  assignment, so there is nothing to repair or improve. `"auto"` simply does
+  not run there; `"repair_local_search"` raises `PARAMETER_IGNORED` (and
+  `postprocess_candidates` no separate warning). No ceiling is checked.
   The decision follows the backend's `exhaustive` capability, not its name.
 - **A successful repair ends the retries.** With post-processing on, an
   attempt counts as feasible when a repair produced a feasible assignment even
   though none of the solver's samples was feasible, so no retry with a doubled
-  penalty follows. With it off, retries behave exactly as before. Solutions
+  penalty follows. With it off, retries follow the samples alone. Solutions
   always come from a single attempt; attempts are never merged.
 - **Ceilings.** `postprocess_candidates` above
   `ANNEALBRIDGE_MAX_POSTPROCESS_CANDIDATES` (default `100`) is refused with
@@ -1297,7 +1356,12 @@ on for you: the warning only says that solving again with
   memory alike, dense constraints included. A problem whose setup plus a
   single scan already exceeds the budget is
   refused the same way before solving. Both refusals come from `solve`, and
-  `recommend` lists them as blocking; `validate` does not check them. A budget
+  `recommend` lists them as blocking; `validate` does not check them. They
+  apply to `"repair_local_search"`. Under `"auto"` only a
+  `postprocess_candidates` you raised above its ceiling is refused; a problem
+  over the budget, or a server whose ceiling is below the default of ten
+  candidates, is solved without post-processing and with the
+  `POSTPROCESS_SKIPPED` warning. A budget
   that runs out part-way stops post-processing without failing the solve:
   what was finished is kept, a repair still in progress is dropped, a local
   search in progress keeps its current (feasible) point, and the
@@ -1429,7 +1493,7 @@ Only these four values are ever forwarded to Fujitsu; `num_reads`,
 
 ## Bundled examples
 
-Seven ready-to-run problems ship with the repository, and inside the
+Eight ready-to-run problems ship with the repository, and inside the
 installed package as well: `annealbridge example` lists them and
 `annealbridge example <name>` prints one (see [CLI](cli.md#example)), and the
 MCP server serves the same files as `annealbridge://examples/<name>`.
@@ -1472,6 +1536,15 @@ MCP server serves the same files as `annealbridge://examples/<name>`.
   cheaper timetable with biology on Monday morning scores 4 + 3 = 7). It
   compiles to 13 variables on the BQM path: the 12 binaries plus one slack
   bit for the soft preference.
+- [examples/factory_scheduling.json](../examples/factory_scheduling.json) — a
+  `version: "1.2"` document: 3 jobs, each cut and then painted, on one cutting
+  and one painting machine within 5 hours, one binary per operation and start
+  hour, minimizing the weighted completion time. "Paint only after the cut" is
+  written as at-most-one constraints instead of an inequality over start times
+  (see [Order and timing](#order-and-timing-scheduling)). The unique global
+  optimum cuts and paints c, then b, then a, with weighted completion time 23.
+  It compiles to 20 variables on the BQM path, none of them slack; `exact`
+  adds an `EXACT_NEAR_LIMIT` warning.
 - [examples/tsp_template.json](../examples/tsp_template.json) — a
   `version: "1.3"` document: the 4-city traveling salesman problem of
   `tsp.json` written with [templates](#templates-version-13) — two index sets
@@ -1481,7 +1554,7 @@ MCP server serves the same files as `annealbridge://examples/<name>`.
   and the constraints `city_once[a]` … `position_once[3]`, and the optimal
   tour length is again 8.
 
-All seven declare a local backend; try `--backend simulated_annealing` to
+All eight declare a local backend; try `--backend simulated_annealing` to
 compare against `exact` (simulated annealing is heuristic — without a fixed
 `seed` and enough `num_reads` it may return a feasible but sub-optimal integer
 knapsack). With remote execution configured, `--backend leap_hybrid_cqm` runs

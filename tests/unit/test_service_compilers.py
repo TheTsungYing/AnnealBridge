@@ -71,7 +71,9 @@ def make_problem(backend: str) -> OptimizationProblem:
                 rhs=1,
             )
         ],
-        solver=SolverPreferences(backend="simulated_annealing", max_retries=2)
+        solver=SolverPreferences(
+            backend="simulated_annealing", max_retries=2, postprocess="none"
+        )
         .model_copy(update={"backend": backend}),
     )
 

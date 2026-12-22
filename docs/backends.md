@@ -317,7 +317,7 @@ configured. See [CLI](cli.md#capabilities).
   form. For a
   packing-style maximize problem with many at-most-one groups, prefer
   `simulated_annealing` or `tabu` (which gained the most from the encoding),
-  or turn on `solver.postprocess: "repair_local_search"`. Every result is
+  and leave `solver.postprocess` on, as it is by default. Every result is
   re-validated against the original problem either way, so the weakness shows
   up as a low objective, never as a wrong one.
 - `num_reads` is bounded by `ANNEALBRIDGE_MAX_LOCAL_READS`
