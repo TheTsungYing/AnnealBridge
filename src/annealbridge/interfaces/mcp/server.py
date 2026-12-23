@@ -124,13 +124,13 @@ Answering a user who knows the problem, not optimization:
 # directly, a remote one or a large problem is validated first — how to turn
 # a recommendation into the one backend the request carries, which is to
 # run the first usable local one and to ask only before a remote one or when
-# the user wants a say, how to read an
-# "infeasible" result without overstating it, how to answer in the user's own
-# terms, the rules a first document most often breaks, how a large regular
-# problem is written as schema 1.3 templates, and one complete example. Like every
-# recommended_action it names no configuration values and no limits — those
-# come from get_optimization_capabilities, and the reason codes it points at
-# are categorical, so nothing here goes stale when a setting changes.
+# the user wants a say, how to read an "infeasible" result without overstating
+# it, how to answer in the user's own terms, the rules a first document most
+# often breaks, how a large regular problem is written as schema 1.3
+# templates, and one complete example. Like every recommended_action it names
+# no configuration values and no limits — those come from
+# get_optimization_capabilities, and the reason codes it points at are
+# categorical, so nothing here goes stale when a setting changes.
 SERVER_INSTRUCTIONS = (
     """AnnealBridge solves combinatorial optimization problems that you write
 as a structured JSON document (binary or bounded-integer variables, a linear
@@ -183,7 +183,7 @@ through turning a request of one of those shapes into a document, each ending
 in a complete example.
 The resources under annealbridge://examples/ (knapsack, integer_knapsack,
 assignment, tsp, shift_scheduling, exam_timetabling, factory_scheduling,
-tsp_template) are complete example documents.
+tsp_template, shift_scheduling_week) are complete example documents.
 
 Choosing solver.backend:
 - If the user named a backend, use it; it is never substituted.

@@ -28,6 +28,18 @@ flowchart LR
     A --> N[Natural-language answer]
 ```
 
+## What you can use it for
+
+You do not need to know optimization to use it. These pages say in everyday
+language what to prepare, what to paste into your AI assistant and what you
+get back:
+
+- [Making a shift roster](https://github.com/TheTsungYing/AnnealBridge/blob/main/docs/scenarios/shift-scheduling.md) —
+  who works when, with rest rules and days off, and how large a roster was
+  measured to work.
+- [Scheduling jobs on machines](https://github.com/TheTsungYing/AnnealBridge/blob/main/docs/scenarios/factory-scheduling.md) —
+  which order runs on which machine at what time, step by step.
+
 ## Quick start
 
 ```bash
@@ -140,7 +152,7 @@ compare.
 If your host lists prompts in its input menu, four of them — `pick_subset`,
 `assign`, `schedule_shifts` and `schedule_jobs` — walk the agent from your own
 sentence to a problem document of that everyday shape, which it then solves.
-The server also serves resources: the eight example documents under
+The server also serves resources: the nine example documents under
 `annealbridge://examples/` and the full problem schema at
 `annealbridge://schema`, so an agent can read a complete example or the schema
 itself instead of guessing.
@@ -248,7 +260,7 @@ weights and per-backend solver preferences are described in
 `annealbridge export-schema` prints the JSON Schema an agent can use for
 structured output.
 
-Eight ready-to-run examples live in the repository —
+Nine ready-to-run examples live in the repository —
 [knapsack](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/knapsack.json),
 [assignment](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/assignment.json),
 [TSP](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/tsp.json),
@@ -257,14 +269,16 @@ Eight ready-to-run examples live in the repository —
 [exam timetabling](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/exam_timetabling.json)
 (cardinality constraints),
 [factory scheduling](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/factory_scheduling.json)
-(jobs whose steps must follow one another) and
+(jobs whose steps must follow one another),
 [TSP with templates](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/tsp_template.json)
 (the TSP written once over index sets; `annealbridge expand` prints what it
-expands to).
+expands to) and
+[a week of shifts](https://github.com/TheTsungYing/AnnealBridge/blob/main/examples/shift_scheduling_week.json)
+(six people over seven days, also written with templates).
 The installed package carries the same files: `annealbridge example` lists
 them and `annealbridge example knapsack > knapsack.json` saves one (or pipe it
 straight in with `annealbridge example knapsack | annealbridge solve -`); the
-MCP server serves the same eight documents as the resources under
+MCP server serves the same nine documents as the resources under
 `annealbridge://examples/`.
 
 ## How it works

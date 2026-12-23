@@ -1,7 +1,7 @@
-"""The nine MCP resources, through a real client.
+"""The ten MCP resources, through a real client.
 
 An agent reads a resource instead of guessing what a complete document looks
-like, so the eight examples must be the repository's own ``examples/*.json``
+like, so the nine examples must be the repository's own ``examples/*.json``
 — shipped inside the package because the repository directory never reaches
 an installed wheel — and the schema must be the one the CLI's
 ``export-schema`` prints. The drift guard below holds the two copies of each
@@ -34,6 +34,7 @@ EXAMPLE_NAMES = (
     "exam_timetabling",
     "factory_scheduling",
     "tsp_template",
+    "shift_scheduling_week",
 )
 EXAMPLE_URIS = tuple(f"annealbridge://examples/{name}" for name in EXAMPLE_NAMES)
 ALL_URIS = EXAMPLE_URIS + ("annealbridge://schema",)
@@ -54,7 +55,7 @@ async def _read(uri: str):
     return result.contents[0]
 
 
-async def test_the_nine_resources_are_listed_with_their_metadata():
+async def test_the_ten_resources_are_listed_with_their_metadata():
     async with Client(mcp) as client:
         listed = (await client.list_resources()).resources
 
@@ -104,7 +105,7 @@ def test_the_packaged_example_has_not_drifted_from_the_repository_one(name):
     ).read_bytes()
 
 
-def test_the_package_ships_exactly_the_eight_examples():
+def test_the_package_ships_exactly_the_nine_examples():
     assert sorted(path.name for path in PACKAGED_EXAMPLES.glob("*.json")) == sorted(
         f"{name}.json" for name in EXAMPLE_NAMES
     )

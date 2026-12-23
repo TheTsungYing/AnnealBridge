@@ -66,6 +66,7 @@ BUNDLED_EXAMPLES = [
     "exam_timetabling",
     "factory_scheduling",
     "tsp_template",
+    "shift_scheduling_week",
 ]
 MCP_TOOLS = [
     "get_optimization_capabilities",
@@ -263,6 +264,13 @@ def run_common_checks(cli: str) -> str:
             "annealbridge example knapsack differs from the shipped knapsack.json"
         )
 
+    with check("CLI example prints every shipped example"):
+        # The list above comes from the registry; only printing each one
+        # proves that its file is in the wheel.
+        for name in BUNDLED_EXAMPLES:
+            document = json.loads(run_bytes([cli, "example", name]).stdout)
+            assert document.get("name"), f"example {name} has no problem name"
+
     with check("CLI recommend"):
         recommendations = json_cli("recommend", "knapsack.json", "--json")
         assert recommendations["recommendations"][0]["usable"]
@@ -359,6 +367,7 @@ async def run_mcp_checks(problems: dict[str, dict]) -> None:
                     "annealbridge://examples/integer_knapsack",
                     "annealbridge://examples/knapsack",
                     "annealbridge://examples/shift_scheduling",
+                    "annealbridge://examples/shift_scheduling_week",
                     "annealbridge://examples/tsp",
                     "annealbridge://examples/tsp_template",
                     "annealbridge://schema",

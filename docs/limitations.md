@@ -188,6 +188,12 @@ Per-backend detail lives in [Backends](backends.md).
   tens of thousands of variables makes `recommend` itself slow; `validate`
   and `solve` do not run this step.
 
+- **No size is guaranteed.** How large a problem the local heuristics can
+  handle depends on its rules as much as on its variables. For shift rosters,
+  [Making a shift roster](scenarios/shift-scheduling.md#how-large-a-roster-can-be)
+  lists what was measured on one machine for five sizes from 70 to 2,520
+  variables, including the sizes where a backend found nothing.
+
 ## Fujitsu Digital Annealer
 
 - The backend speaks the **QUBO API V4 with an API key only**: no OAuth access

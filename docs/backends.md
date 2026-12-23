@@ -295,7 +295,7 @@ configured. See [CLI](cli.md#capabilities).
   Cost per integration step on the same machine: 5 ms at 2000 variables with
   100 reads, 18 ms at 5000 variables with 100 reads, 30 ms at 10 000 variables
   with 32 reads. Multiply by `num_sweeps` to size a request.
-- **The weak spot is the small penalty-dominated QUBO**, which is what the
+- **The weak spot is the small penalty-dominated QUBO**, which is what most
   shipped examples are: with a hard-constraint penalty orders of magnitude
   above the objective coefficients, only 1 to 5 % of the reads land on the
   optimum in either mode, against about 7 % for simulated annealing — the

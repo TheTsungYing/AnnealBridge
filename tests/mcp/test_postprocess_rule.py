@@ -10,8 +10,9 @@ behaviour, through a real MCP client:
   while asking for it by name there is ignored with ``PARAMETER_IGNORED``;
 * on a problem too large for it, the default solves and says
   ``POSTPROCESS_SKIPPED``, while asking for it by name is refused;
-* the example documents an agent copies from all run on an exhaustive
-  backend, and so carry no ``postprocess``.
+* the example documents an agent copies from never carry ``postprocess``:
+  each runs on an exhaustive backend, or, when it is too large for every one
+  of them, on a heuristic where the default runs without a warning.
 """
 
 import json
@@ -172,7 +173,7 @@ async def test_a_problem_too_large_for_it_solves_by_default_and_is_refused_by_na
     assert "POSTPROCESS_SKIPPED" not in [w["code"] for w in off["warnings"]]
 
 
-async def test_every_example_document_runs_on_an_exhaustive_backend_without_it():
+async def test_every_example_document_is_right_without_it():
     exhaustive = {
         name
         for name, backend in (await _local_backends()).items()
@@ -184,6 +185,21 @@ async def test_every_example_document_runs_on_an_exhaustive_backend_without_it()
             resource = await client.read_resource(f"annealbridge://examples/{name}")
             documents[name] = json.loads(resource.contents[0].text)
 
+    too_large = []
     for name, document in documents.items():
-        assert document["solver"]["backend"] in exhaustive, name
         assert "postprocess" not in document["solver"], name
+        if document["solver"]["backend"] in exhaustive:
+            continue
+        # A heuristic is only for an example no exhaustive backend can take.
+        ranking = await _call("recommend_backend", {"problem": document})
+        usable = {
+            entry["backend"] for entry in ranking["recommendations"] if entry["usable"]
+        }
+        assert document["solver"]["backend"] in usable, name
+        assert not usable & exhaustive, name
+        result = await _call("solve_optimization", {"problem": document})
+        assert result["status"] == "success", name
+        assert result["warnings"] == [], name
+        assert result["attempts"][0]["postprocess"] is not None, name
+        too_large.append(name)
+    assert too_large == ["shift_scheduling_week"]

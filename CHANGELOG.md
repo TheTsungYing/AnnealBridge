@@ -57,6 +57,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rule as a lead rather than the cause, or the one the closest candidate breaks
   when no rule stands out. They also say how to write rules with nothing to
   score (`"linear_terms": []`) and which weights to give wishes then.
+- Example `shift_scheduling_week`, also served as
+  `annealbridge://examples/shift_scheduling_week`: six people over seven days
+  with two shifts a day, written with schema `1.3` templates (84 variables). It
+  is the first example too large for `exact`; it names `tabu`, and a lower bound
+  proves its optimum.
+- Pages for people who do not know optimization, in English and Traditional
+  Chinese: making a shift roster and scheduling jobs on machines
+  (`docs/scenarios/`), each with a request to paste, a real result, what to do
+  when nothing comes out, and the sizes that were measured. Both READMEs link to
+  them.
 
 ### Fixed
 

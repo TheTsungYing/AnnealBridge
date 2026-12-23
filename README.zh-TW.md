@@ -24,6 +24,16 @@ flowchart LR
     A --> N[自然語言答案]
 ```
 
+## 可以拿來做什麼
+
+不懂最佳化也能使用。以下頁面用日常用語說明該準備什麼、可以直接貼給 AI 助理的
+需求，以及會得到什麼：
+
+- [排班表](docs/scenarios/shift-scheduling.zh-TW.md)：誰上哪一班，兼顧休息規則
+  與休假願望，並附上實測過的班表大小。
+- [製造排程](docs/scenarios/factory-scheduling.zh-TW.md)：哪張訂單在什麼時候用
+  哪台機器，工序依先後順序排好。
+
 ## 快速開始
 
 ```bash
@@ -127,7 +137,7 @@ claude mcp add annealbridge -- uvx --from "annealbridge[mcp]" annealbridge-mcp
 如果你的 host 會在輸入選單列出 prompts，其中四個──`pick_subset`、`assign`、
 `schedule_shifts` 與 `schedule_jobs`──各自帶著 agent 把你自己的句子寫成一種
 日常請求類型的問題文件，再由它求解。server 同時提供 resources：
-`annealbridge://examples/` 底下的八個範例文件，以及 `annealbridge://schema`
+`annealbridge://examples/` 底下的九個範例文件，以及 `annealbridge://schema`
 的完整問題 schema，agent 可以直接讀完整範例或 schema，不必用猜的。
 
 **它不適合什麼。** AnnealBridge 不處理連續（實數）變數、非線性目標函式或非
@@ -229,18 +239,20 @@ backend 的 solver 偏好設定，都寫在
 `annealbridge export-schema` 會印出 JSON Schema，agent 可以拿它來做結構化
 輸出。
 
-repository 裡有八個可直接執行的範例：[背包問題](examples/knapsack.json)、
+repository 裡有九個可直接執行的範例：[背包問題](examples/knapsack.json)、
 [指派問題](examples/assignment.json)、[TSP](examples/tsp.json)、
 [整數背包問題](examples/integer_knapsack.json)、
 [排班問題](examples/shift_scheduling.json)、
 [考試排程](examples/exam_timetabling.json)（cardinality 限制式）、
-[工廠排程](examples/factory_scheduling.json)（工序有先後順序）與
+[工廠排程](examples/factory_scheduling.json)（工序有先後順序）、
 [範本版 TSP](examples/tsp_template.json)（在索引集合上只寫一次的 TSP；
-`annealbridge expand` 會印出它展開後的樣子）。安裝好的套件也帶著同樣的檔案：
+`annealbridge expand` 會印出它展開後的樣子）與
+[一週排班](examples/shift_scheduling_week.json)（六個人排七天，同樣用範本寫成）。
+安裝好的套件也帶著同樣的檔案：
 `annealbridge example` 會列出它們，`annealbridge example knapsack > knapsack.json`
 可存下其中一個（或直接用 `annealbridge example knapsack | annealbridge solve -`
 接給 `solve`）；MCP server 則以 `annealbridge://examples/` 底下的 resources
-提供同樣這七個文件。
+提供同樣這九個文件。
 
 ## 運作方式
 

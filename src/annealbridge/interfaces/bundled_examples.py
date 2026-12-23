@@ -128,6 +128,21 @@ EXAMPLES: tuple[BundledExample, ...] = (
             "terms and 8 constraints. The optimal tour has length 8."
         ),
     ),
+    BundledExample(
+        name="shift_scheduling_week",
+        title="Example: a week of shifts for six people, written with templates",
+        description=(
+            "A roster of everyday size: six people, seven days, a day and a "
+            "night shift, one variable family x[person,day,shift] and every "
+            "rule a cardinality constraint template. Hard: two people per day "
+            "shift and one per night shift, one shift a day, no day shift "
+            "right after a night shift, at most 4 shifts each, one person "
+            "away on weekdays; soft: four wishes for a day off, with a "
+            "weight. Schema version 1.3; it expands into 84 variables, too "
+            "many for exact, so its solver block names tabu. The optimum has "
+            "total dislike 21 with every wish honoured."
+        ),
+    ),
 )
 
 _BY_NAME = {example.name: example for example in EXAMPLES}

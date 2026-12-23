@@ -1,0 +1,145 @@
+{
+  "version": "1.3",
+  "name": "shift_scheduling_week",
+  "description": "Roster 6 people (ann, ben, cal, dan, eve, fay) for one week, Monday to Sunday, with a day and a night shift, minimizing total dislike. Every day shift needs 2 people and every night shift 1. Nobody works two shifts on one day, a day shift right after a night shift, or more than 4 shifts; fay only works weekends. Dislike per shift worked (day / night): ann, ben and cal 1 / 3; dan 1 / 1; eve and fay 3 / 1. Soft preferences (weight 2 each): ann would like Saturday and Sunday off, ben Wednesday, cal Sunday. Optimal total dislike 21 with every preference honoured: the week needs 21 people on shifts and each costs at least 1.",
+  "index_sets": [
+    {"name": "person", "elements": ["ann", "ben", "cal", "dan", "eve", "fay"], "description": "The people on the roster."},
+    {"name": "day", "elements": ["mon", "tue", "wed", "thu", "fri", "sat", "sun"], "order": "linear", "description": "The days of the week; linear, so d+1 is the next day and nothing follows Sunday."},
+    {"name": "shift", "elements": ["day", "night"], "description": "The shifts of one day."}
+  ],
+  "parameters": [
+    {
+      "name": "need",
+      "indices": ["shift"],
+      "description": "How many people each shift needs.",
+      "values": [{"key": ["day"], "value": 2}, {"key": ["night"], "value": 1}]
+    },
+    {
+      "name": "is_night",
+      "indices": ["shift"],
+      "description": "1 for the night shift; a template picks a shift with this instead of naming it.",
+      "values": [{"key": ["day"], "value": 0}, {"key": ["night"], "value": 1}]
+    },
+    {
+      "name": "has_next_day",
+      "indices": ["day"],
+      "description": "0 for the last day of the roster, which no rest rule follows.",
+      "default": 1,
+      "values": [{"key": ["sun"], "value": 0}]
+    },
+    {
+      "name": "dislike",
+      "indices": ["person", "shift"],
+      "description": "How much a person dislikes working that shift once.",
+      "values": [
+        {"key": ["ann", "day"], "value": 1}, {"key": ["ann", "night"], "value": 3},
+        {"key": ["ben", "day"], "value": 1}, {"key": ["ben", "night"], "value": 3},
+        {"key": ["cal", "day"], "value": 1}, {"key": ["cal", "night"], "value": 3},
+        {"key": ["dan", "day"], "value": 1}, {"key": ["dan", "night"], "value": 1},
+        {"key": ["eve", "day"], "value": 3}, {"key": ["eve", "night"], "value": 1},
+        {"key": ["fay", "day"], "value": 3}, {"key": ["fay", "night"], "value": 1}
+      ]
+    },
+    {
+      "name": "away",
+      "indices": ["person", "day"],
+      "description": "1 when a person cannot work that day.",
+      "default": 0,
+      "values": [
+        {"key": ["fay", "mon"], "value": 1}, {"key": ["fay", "tue"], "value": 1},
+        {"key": ["fay", "wed"], "value": 1}, {"key": ["fay", "thu"], "value": 1},
+        {"key": ["fay", "fri"], "value": 1}
+      ]
+    },
+    {
+      "name": "wants_off",
+      "indices": ["person", "day"],
+      "description": "1 when a person would like that day off.",
+      "default": 0,
+      "values": [
+        {"key": ["ann", "sat"], "value": 1}, {"key": ["ann", "sun"], "value": 1},
+        {"key": ["ben", "wed"], "value": 1}, {"key": ["cal", "sun"], "value": 1}
+      ]
+    }
+  ],
+  "variable_families": [
+    {"name": "x", "indices": ["person", "day", "shift"], "type": "binary", "description": "1 iff the person works that shift on that day"}
+  ],
+  "variables": [],
+  "objective": {
+    "direction": "minimize",
+    "linear_terms": [],
+    "linear_term_templates": [
+      {
+        "for_each": ["p in person", "d in day", "s in shift"],
+        "coefficient": "dislike[p,s]",
+        "variable": "x[p,d,s]"
+      }
+    ]
+  },
+  "constraints": [],
+  "cardinality_constraint_templates": [
+    {
+      "id": "covered",
+      "description": "Every shift has exactly the people it needs.",
+      "type": "hard",
+      "for_each": ["d in day", "s in shift"],
+      "variables": [{"for_each": ["p in person"], "variable": "x[p,d,s]"}],
+      "operator": "==",
+      "rhs": "need[s]"
+    },
+    {
+      "id": "one_shift_a_day",
+      "description": "Nobody works two shifts on one day.",
+      "type": "hard",
+      "for_each": ["p in person", "d in day"],
+      "variables": [{"for_each": ["s in shift"], "variable": "x[p,d,s]"}],
+      "operator": "<=",
+      "rhs": 1
+    },
+    {
+      "id": "rest_after_night",
+      "description": "Nobody works a day shift right after a night shift.",
+      "type": "hard",
+      "for_each": ["p in person", "d in day"],
+      "where": ["has_next_day[d] == 1"],
+      "variables": [
+        {"for_each": ["s in shift"], "where": ["is_night[s] == 1"], "variable": "x[p,d,s]"},
+        {"for_each": ["s in shift"], "where": ["is_night[s] == 0"], "variable": "x[p,d+1,s]"}
+      ],
+      "operator": "<=",
+      "rhs": 1
+    },
+    {
+      "id": "at_most_four_shifts",
+      "description": "Nobody works more than 4 shifts in the week.",
+      "type": "hard",
+      "for_each": ["p in person"],
+      "variables": [{"for_each": ["d in day", "s in shift"], "variable": "x[p,d,s]"}],
+      "operator": "<=",
+      "rhs": 4
+    },
+    {
+      "id": "not_when_away",
+      "description": "Nobody works on a day they are away.",
+      "type": "hard",
+      "for_each": ["p in person", "d in day"],
+      "where": ["away[p,d] == 1"],
+      "variables": [{"for_each": ["s in shift"], "variable": "x[p,d,s]"}],
+      "operator": "==",
+      "rhs": 0
+    },
+    {
+      "id": "day_off_wish",
+      "description": "A person who would like a day off gets it if possible.",
+      "type": "soft",
+      "for_each": ["p in person", "d in day"],
+      "where": ["wants_off[p,d] == 1"],
+      "variables": [{"for_each": ["s in shift"], "variable": "x[p,d,s]"}],
+      "operator": "<=",
+      "rhs": 0,
+      "weight": 2
+    }
+  ],
+  "solver": {"backend": "tabu", "num_reads": 100, "seed": 1}
+}

@@ -1493,7 +1493,7 @@ Only these four values are ever forwarded to Fujitsu; `num_reads`,
 
 ## Bundled examples
 
-Eight ready-to-run problems ship with the repository, and inside the
+Nine ready-to-run problems ship with the repository, and inside the
 installed package as well: `annealbridge example` lists them and
 `annealbridge example <name>` prints one (see [CLI](cli.md#example)), and the
 MCP server serves the same files as `annealbridge://examples/<name>`.
@@ -1553,8 +1553,21 @@ MCP server serves the same files as `annealbridge://examples/<name>`.
   expands to exactly that model, with the variables named `x[a,0]` … `x[d,3]`
   and the constraints `city_once[a]` … `position_once[3]`, and the optimal
   tour length is again 8.
+- [examples/shift_scheduling_week.json](../examples/shift_scheduling_week.json)
+  — a `version: "1.3"` document of everyday size, written with
+  [templates](#templates-version-13): 6 people × 7 days × a day and a night
+  shift, one binary per combination, minimizing total dislike. Hard
+  constraints: 2 people on every day shift and 1 on every night shift, at most
+  one shift a day, no day shift right after a night shift, at most 4 shifts
+  each, and fay away from Monday to Friday; four soft wishes for a day off,
+  weight 2 each. The optimal total dislike is 21 with every wish honoured. A
+  lower bound shows that nothing is better: the week needs 21 people on
+  shifts and each costs at least 1. It expands to 84 variables and compiles
+  to 102 on the BQM path. That is more than `exact` accepts, so the document
+  names `tabu`, with a fixed `seed` and `num_reads`.
 
-All eight declare a local backend; try `--backend simulated_annealing` to
+All nine declare a local backend: `shift_scheduling_week` names `tabu` and the
+other eight `exact`. Try `--backend simulated_annealing` on those eight to
 compare against `exact` (simulated annealing is heuristic — without a fixed
 `seed` and enough `num_reads` it may return a feasible but sub-optimal integer
 knapsack). With remote execution configured, `--backend leap_hybrid_cqm` runs

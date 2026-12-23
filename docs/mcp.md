@@ -3,7 +3,7 @@
 # MCP server
 
 This page covers the `annealbridge-mcp` server: how to install it, the four
-tools it exposes alongside its four prompts and nine resources, how to
+tools it exposes alongside its four prompts and ten resources, how to
 configure Claude Desktop and other MCP hosts, the streamable-http transport,
 the MCP Inspector, and when an agent should call each tool.
 
@@ -400,7 +400,7 @@ measurement of what any particular host puts in the model's context.
 
 In 0.5.0 the full problem schema, about 36,200 characters, appeared once in
 each of the three tools that take a `problem`. Since 0.6.0 the instructions have
-grown to 11,810 characters and the total to 74,724. Today the tools measure:
+grown to 11,833 characters and the total to 74,747. Today the tools measure:
 
 | Tool | Characters |
 | --- | ---: |
@@ -793,9 +793,10 @@ their versions.
 
 Each shape also has fuller documents among the [resources](#resources):
 `pick_subset` the `knapsack` and `integer_knapsack` examples, `assign` the
-`assignment` example, `schedule_shifts` the `shift_scheduling` and
-`exam_timetabling` examples, and `schedule_jobs` the `factory_scheduling`
-example; `tsp_template` shows a whole model written with templates.
+`assignment` example, `schedule_shifts` the `shift_scheduling`,
+`shift_scheduling_week` and `exam_timetabling` examples, and `schedule_jobs`
+the `factory_scheduling` example; `tsp_template` and `shift_scheduling_week`
+show a whole model written with templates.
 
 A host that supports prompts — Claude Desktop, for one — lists them in its
 input menu. That makes them the one place a user sees what this server is for
@@ -815,11 +816,12 @@ then solves with the tools above.
 | `annealbridge://examples/exam_timetabling` | Four exams into three slots, every rule a cardinality constraint: one binary per exam/slot pair, a minimized inconvenience objective, hard `== 1` per exam, hard `<= 1` per slot for exams that share students (no slack variable on a bqm backend) and one soft `<= 1` preference with a weight. Schema version `1.2` |
 | `annealbridge://examples/factory_scheduling` | Three jobs, each cut and then painted, on two machines within five hours: one binary per operation and start hour, a minimized weighted completion time, and the order of the operations written as hard `<= 1` constraints instead of an inequality over start times. Schema version `1.2` |
 | `annealbridge://examples/tsp_template` | The four-city travelling salesman problem of `tsp`, written with templates: two index sets (one cyclic), a distance table, one variable family, a quadratic term template and two cardinality constraint templates, which the server expands into the same 16 variables, 48 terms and 8 constraints. Schema version `1.3` |
+| `annealbridge://examples/shift_scheduling_week` | Six people, seven days, a day and a night shift, written with templates: one variable family, a minimized dislike objective and every rule a cardinality constraint template — hard cover per shift, one shift a day, no day shift right after a night shift, at most four shifts each and one person away on weekdays, plus soft wishes for a day off with a weight. The server expands it into 84 variables, too many for `exact`, so it names `tabu`. Schema version `1.3` |
 | `annealbridge://schema` | The full `OptimizationProblem` JSON schema, a description on every field |
 
-All nine are served as `application/json`.
+All ten are served as `application/json`.
 
-The eight examples are the repository's [`examples/*.json`](../examples),
+The nine examples are the repository's [`examples/*.json`](../examples),
 shipped inside the package as data files (`annealbridge/interfaces/examples/`)
 because the repository directory never reaches an installed wheel. They are
 the same files the CLI's [`annealbridge example`](cli.md#example) prints, so
@@ -975,7 +977,7 @@ Inspector:
 npx @modelcontextprotocol/inspector annealbridge-mcp
 ```
 
-Either way the Inspector lists the four tools, the four prompts and the nine
+Either way the Inspector lists the four tools, the four prompts and the ten
 resources, shows the tools' generated input/output schemas, and lets you
 submit a problem JSON by hand, render a prompt and read a resource — the
 fastest way to see what an agent will see.

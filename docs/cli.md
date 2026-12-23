@@ -548,14 +548,15 @@ the examples, one line each:
 
 ```console
 $ annealbridge example
-knapsack            0/1 knapsack
-integer_knapsack    bounded integer knapsack with a soft constraint
-assignment          assignment (workers to tasks)
-tsp                 travelling salesman over four cities
-shift_scheduling    shift scheduling (people to shifts)
-exam_timetabling    exam timetabling with cardinality constraints
-factory_scheduling  factory scheduling with precedence
-tsp_template        travelling salesman written with templates
+knapsack               0/1 knapsack
+integer_knapsack       bounded integer knapsack with a soft constraint
+assignment             assignment (workers to tasks)
+tsp                    travelling salesman over four cities
+shift_scheduling       shift scheduling (people to shifts)
+exam_timetabling       exam timetabling with cardinality constraints
+factory_scheduling     factory scheduling with precedence
+tsp_template           travelling salesman written with templates
+shift_scheduling_week  a week of shifts for six people, written with templates
 ```
 
 With a name it prints that example's JSON to stdout exactly as the file holds
@@ -578,7 +579,7 @@ An unknown name lists the available ones on stderr and exits `2`:
 
 ```console
 $ annealbridge example nope
-Error: unknown example 'nope'. Available: knapsack, integer_knapsack, assignment, tsp, shift_scheduling, exam_timetabling, factory_scheduling, tsp_template
+Error: unknown example 'nope'. Available: knapsack, integer_knapsack, assignment, tsp, shift_scheduling, exam_timetabling, factory_scheduling, tsp_template, shift_scheduling_week
 ```
 
 The files are package data (`annealbridge/interfaces/examples/`), so the

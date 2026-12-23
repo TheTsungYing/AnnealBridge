@@ -16,6 +16,7 @@ from annealbridge.interfaces.bundled_examples import example_names, example_text
 from annealbridge.models import OptimizationProblem
 from annealbridge.orchestration import OptimizationService
 from annealbridge.validation import expand_problem
+from annealbridge.validation.solution_validator import validate
 
 # The optimum each example's description states.
 OPTIMA = {
@@ -27,6 +28,7 @@ OPTIMA = {
     "exam_timetabling": 6.0,
     "factory_scheduling": 23.0,
     "tsp_template": 8.0,
+    "shift_scheduling_week": 21.0,
 }
 
 # shift_scheduling, worked by hand over all 81 ways to give each of the four
@@ -75,6 +77,24 @@ EXAM_TIMETABLING_OPTIMUM = {
     "biology_mon_pm": 1,
     "biology_tue_am": 0,
 }
+# shift_scheduling_week has 84 binaries, too many to enumerate, so its optimum
+# is proven by a lower bound that a roster written by hand attains:
+# * coverage is a hard rule, so every roster fills 7 * (2 + 1) = 21 places;
+# * the least dislike of any person for any shift is 1, so the total dislike is
+#   at least 21, and a soft violation can only add to the ranking score;
+# * this roster keeps every hard rule, honours every wish and totals 21.
+# dan has to work both shifts in any such roster: ann, ben and cal fill at most
+# 12 of the 14 day places, eve and fay at most 4 + 2 of the 7 nights.
+# (day, day shift, night shift)
+SHIFT_SCHEDULING_WEEK_ROSTER = [
+    ("mon", ("ann", "ben"), "eve"),
+    ("tue", ("ann", "cal"), "eve"),
+    ("wed", ("ann", "cal"), "dan"),
+    ("thu", ("ann", "cal"), "eve"),
+    ("fri", ("ben", "dan"), "eve"),
+    ("sat", ("ben", "cal"), "fay"),
+    ("sun", ("ben", "dan"), "fay"),
+]
 # The exhaustive backend's variable limit, which the estimate (slack bits
 # included) must stay within.
 EXACT_MAX_VARIABLES = 24
@@ -299,6 +319,95 @@ class TestFactoryScheduling:
         problem = _problem("factory_scheduling")
         solver = problem.solver.model_copy(update={"backend": backend, "seed": 1})
         result = OptimizationService().solve(problem.model_copy(update={"solver": solver}))
+
+        assert result.status == "success"
+        assert result.solutions[0].hard_constraints_satisfied is True
+
+
+class TestShiftSchedulingWeek:
+    """Six people, seven days, two shifts: solved by a heuristic, proven by hand."""
+
+    def solve(self, **preferences):
+        problem = _problem("shift_scheduling_week")
+        solver = problem.solver.model_copy(update=preferences)
+        return OptimizationService().solve(problem.model_copy(update={"solver": solver}))
+
+    def test_is_a_template_document_too_large_for_the_exact_backend(self):
+        problem = _problem("shift_scheduling_week")
+        expansion = expand_problem(problem)
+        validated = OptimizationService().validate(problem)
+
+        assert problem.version == "1.3"
+        assert problem.variables == []
+        assert problem.constraints == []
+        assert expansion.errors == ()
+        assert expansion.warnings == ()
+        assert len(expansion.problem.variables) == 84
+        assert validated.valid is True
+        assert validated.warnings == []
+        # 84 binaries + 3 slack bits for each "at most 4 shifts"; no other
+        # rule needs one.
+        assert validated.estimated_compiled_variables == 102
+        assert validated.estimated_compiled_variables > EXACT_MAX_VARIABLES
+        # A heuristic, so the document pins what makes its answer repeatable.
+        assert problem.solver.backend == "tabu"
+        assert problem.solver.seed is not None
+
+    def test_no_roster_can_cost_less_than_the_places_to_fill(self):
+        """The lower bound, read from the expanded document."""
+        problem = expand_problem(_problem("shift_scheduling_week")).problem
+        terms = problem.objective.linear_terms
+        covered = [
+            c for c in problem.cardinality_constraints if c.id.startswith("covered[")
+        ]
+        counted = [name for c in covered for name in c.variables]
+
+        assert problem.objective.direction == "minimize"
+        assert problem.objective.quadratic_terms == []
+        # Every variable is in exactly one coverage rule and one cost term.
+        assert sorted(counted) == sorted(v.name for v in problem.variables)
+        assert sorted(t.variable for t in terms) == sorted(counted)
+        assert {(c.type, c.operator) for c in covered} == {("hard", "==")}
+        places = sum(c.rhs for c in covered)
+        assert places == 21
+        cheapest = min(term.coefficient for term in terms)
+        assert places * cheapest == OPTIMA["shift_scheduling_week"]
+
+    def test_the_roster_written_by_hand_attains_the_bound(self):
+        problem = expand_problem(_problem("shift_scheduling_week")).problem
+        sample = {variable.name: 0 for variable in problem.variables}
+        for day, day_shift, night_shift in SHIFT_SCHEDULING_WEEK_ROSTER:
+            for person in day_shift:
+                sample[f"x[{person},{day},day]"] = 1
+            sample[f"x[{night_shift},{day},night]"] = 1
+        assert len(sample) == 84
+
+        judged = validate(problem, sample)
+
+        assert judged.feasible is True
+        assert judged.soft_violation_score == 0.0
+        cost = sum(
+            term.coefficient * sample[term.variable]
+            for term in problem.objective.linear_terms
+        )
+        assert cost == OPTIMA["shift_scheduling_week"]
+
+    @pytest.mark.parametrize("seed", [2, 3, 4])
+    def test_the_optimum_does_not_hang_on_the_shipped_seed(self, seed):
+        result = self.solve(seed=seed)
+
+        best = result.solutions[0]
+        assert best.hard_constraints_satisfied is True
+        assert best.objective_value == pytest.approx(OPTIMA["shift_scheduling_week"])
+        assert best.soft_violation_score == pytest.approx(0.0)
+        # Proven above by the bound, never claimed by a heuristic.
+        assert result.optimality_proven is False
+
+    @pytest.mark.parametrize(
+        "backend", ["simulated_annealing", "tabu", "simulated_bifurcation"]
+    )
+    def test_every_local_heuristic_finds_a_roster(self, backend):
+        result = self.solve(backend=backend)
 
         assert result.status == "success"
         assert result.solutions[0].hard_constraints_satisfied is True
