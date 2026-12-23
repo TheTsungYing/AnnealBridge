@@ -528,7 +528,7 @@ $ annealbridge capabilities --json
     ...
   ],
   "problem_json_schema": null,
-  "annealbridge_version": "0.6.0"
+  "annealbridge_version": "0.7.0"
 }
 ```
 

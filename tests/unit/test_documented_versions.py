@@ -8,7 +8,8 @@ documentation, which nothing else in the suite reads:
 * the ``Version X.Y.Z:`` status line near the end of ``README.md``;
 * the ``版本 X.Y.Z：`` line in the same place in ``README.zh-TW.md``;
 * the ``annealbridge_version`` field of the capabilities example in
-  ``docs/output-format.md``.
+  ``docs/output-format.md``;
+* the same field of the capabilities example in ``docs/cli.md``.
 
 Each must mention the version exactly once and equal ``pyproject.toml``. No
 match means the sentence was reworded and the pattern here needs updating

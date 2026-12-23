@@ -111,7 +111,10 @@ secrets. To cut a release:
    `[Unreleased]` section of `CHANGELOG.md` into a dated `[X.Y.Z]` section.
    `tests/unit/test_registry_entry.py` (for `server.json`) and
    `tests/unit/test_documented_versions.py` (for the documentation) fail
-   while any of these disagrees with `pyproject.toml`.
+   while any of these disagrees with `pyproject.toml`. If the MCP server
+   instructions or a tool definition changed since the last release, also
+   measure the figures under *Context cost* in `docs/mcp.md` again and give
+   them under the new version number; no test compares those.
 2. Commit, push the commit to `main`, then tag it `vX.Y.Z` and push the tag.
    The workflow refuses a tag whose commit is not on `main`, a tag that does
    not match the version in `pyproject.toml`, and a `server.json` whose

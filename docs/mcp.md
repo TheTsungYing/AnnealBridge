@@ -392,28 +392,30 @@ number of characters of each tool definition serialised to JSON (by alias,
 the number of characters of the instructions text. They are not a
 measurement of what any particular host puts in the model's context.
 
-| | 0.5.0 | 0.6.0 |
-| --- | ---: | ---: |
-| `tools/list` | 159,666 | 62,794 |
-| Instructions | 8,315 | 9,692 |
-| **Total** | **167,981** | **72,486** |
+| | 0.5.0 | 0.6.0 | 0.7.0 |
+| --- | ---: | ---: | ---: |
+| `tools/list` | 159,666 | 62,794 | 62,914 |
+| Instructions | 8,315 | 9,692 | 11,833 |
+| **Total** | **167,981** | **72,486** | **74,747** |
 
 In 0.5.0 the full problem schema, about 36,200 characters, appeared once in
-each of the three tools that take a `problem`. Since 0.6.0 the instructions have
-grown to 11,833 characters and the total to 74,747. Today the tools measure:
+each of the three tools that take a `problem`. The instructions grew in 0.7.0
+mainly by the rules for answering a user who does not know optimization and
+for order and timing. In 0.7.0 the tools measure:
 
 | Tool | Characters |
 | --- | ---: |
 | `get_optimization_capabilities` | 6,176 |
 | `validate_optimization_problem` | 4,796 |
 | `recommend_backend` | 5,811 |
-| `solve_optimization` | 46,131 (input schema about 25,600, output schema about 16,500) |
+| `solve_optimization` | 46,131 (input schema about 25,700, output schema about 16,500) |
 
-At a rough four characters per token, the total is in the order of 18,000
-tokens, down from about 42,000; that is an estimate, not a count from any
-tokenizer.
+At a rough four characters per token, the 0.7.0 total is in the order of
+19,000 tokens, against about 42,000 in 0.5.0; that is an estimate, not a count
+from any tokenizer.
 
-The reduction comes from three changes, all at the `tools/list` boundary:
+The reduction from 0.5.0 to 0.6.0 comes from three changes, all at the
+`tools/list` boundary:
 
 - **One copy of the problem schema.** Only `solve_optimization` publishes the
   full problem schema for its `problem` parameter.

@@ -7,7 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-23
+
 ### Upgrade notes
+
+Read these before upgrading an existing installation or client; each is
+described in full under Added, Changed or Fixed below. No field was added to
+or removed from the problem schema or the results: the one schema change is
+the value `"auto"` for `solver.postprocess`, now its default. The MCP tools
+and their arguments, the CLI options, the `ANNEALBRIDGE_*` settings and the
+dependency floors are unchanged.
 
 - **The same document can now give a different, usually better answer.**
   `solver.postprocess` defaults to `"auto"` instead of `"none"`: on a backend
@@ -17,15 +26,43 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   (`null` for a produced assignment), `sample_count`, `attempts` and the
   elapsed time may all differ from 0.6.0, and a successful repair ends the
   retries, so fewer attempts may run. Set `"postprocess": "none"` to get the
-  previous behaviour exactly. `exact`, and problems without a hard constraint,
+  0.6.0 solutions back exactly; `POSTPROCESS_RECOMMENDED` can then appear in
+  one more case (see Fixed). `exact`, and problems without a hard constraint,
   are unchanged.
 - **Solves can take longer.** Post-processing runs on this machine's CPU for
   up to a few seconds per attempt on a large problem, remote backends
   included; it spends no vendor quota. A large problem that ends `infeasible`
   pays it in every retry and can take about twice as long.
   `ANNEALBRIDGE_MAX_POSTPROCESS_EVALUATIONS` bounds it.
+- **`postprocess_candidates` counts without `solver.postprocess`.** In a
+  document that did not switch post-processing on, 0.6.0 ignored it with a
+  `PARAMETER_IGNORED` warning. Under `"auto"` it takes effect wherever
+  post-processing runs, and a value above
+  `ANNEALBRIDGE_MAX_POSTPROCESS_CANDIDATES` (100 by default) is refused there
+  with `POSTPROCESS_LIMIT`. Remove the field or lower it.
+- **One more value in the problem schema.** A client that keeps its own copy
+  of the schema should export it again. A document that spells out
+  `"postprocess": "auto"` is refused by 0.6.0 and earlier.
 - **One more code.** The catalog grows from 66 to 67 codes with the advisory
   warning `POSTPROCESS_SKIPPED`.
+- **An agent words its answers differently.** The MCP server instructions and
+  every prompt now say how to answer a user who does not know optimization:
+  the result as a table, whether each rule is kept, the method in one plain
+  sentence, and the rules as understood listed after a local solve instead of
+  confirmed before it. The server's tools, their arguments and their results
+  do not change with it.
+- **More MCP prompts, examples and resources.** Prompts go from three to four
+  (`schedule_jobs`), bundled examples from seven to nine
+  (`factory_scheduling`, `shift_scheduling_week`) and resources from eight to
+  ten. A client or test that compares these lists, or the output of
+  `annealbridge example`, has to be updated.
+- **The MCP server takes slightly more context.** `tools/list` plus the server
+  instructions go from 72,486 to 74,747 characters, nearly all of it in the
+  instructions (9,692 to 11,833). See Context cost in `docs/mcp.md`.
+- **An MCP server started with `uvx` does not upgrade on its own.** `uvx`
+  keeps the environment it resolved on its first run: run
+  `uv cache clean annealbridge`, restart the host, and check with
+  `annealbridge-mcp --version`. See Upgrading in `docs/mcp.md`.
 
 ### Added
 
@@ -82,10 +119,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   tell the agent to leave `solver.postprocess` at its default instead of when
   to turn it on.
 
-The two changes below are internal: for the same request the compiled model and the
-samples are bit for bit the ones 0.6.0 produced, and no field, code or
-setting changes. Timings were measured on an Intel Core i5-12500 with
-OpenBLAS, before and after on the same machine.
+The two changes below are internal: for the same request the compiled model
+and the samples the backend returns, before any post-processing, are bit for
+bit the ones 0.6.0 produced, and neither change touches a field, code or
+setting. Timings were measured on an Intel Core i5-12500 with OpenBLAS, before
+and after on the same machine.
 
 - **The BQM compiler no longer adds penalty terms to a Python dict one
   interaction at a time.** Contributions are gathered in arrival order and
@@ -1690,7 +1728,8 @@ First public release.
   truncated to `solver.top_k`. The previous wording ("how many satisfied
   every hard constraint") read as a count of raw solver rows.
 
-[Unreleased]: https://github.com/TheTsungYing/AnnealBridge/compare/v0.6.0...HEAD
+[Unreleased]: https://github.com/TheTsungYing/AnnealBridge/compare/v0.7.0...HEAD
+[0.7.0]: https://github.com/TheTsungYing/AnnealBridge/compare/v0.6.0...v0.7.0
 [0.6.0]: https://github.com/TheTsungYing/AnnealBridge/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/TheTsungYing/AnnealBridge/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/TheTsungYing/AnnealBridge/compare/v0.3.0...v0.4.0
