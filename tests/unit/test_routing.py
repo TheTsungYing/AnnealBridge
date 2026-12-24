@@ -46,6 +46,8 @@ ALL_REASON_CODES = {
     # 2026-09-17: structure fit.
     "R_DENSE_STRENGTH",
     "R_PENALTY_WEAKNESS",
+    # 2026-12-24
+    "R_EXACT_COUNT_STRENGTH",
 }
 
 
@@ -133,6 +135,62 @@ def make_problem(
             },
             "constraints": constraints,
             "solver": solver,
+        }
+    )
+
+
+def roster(num_shifts: int, *, people: int = 5, operator: str = "==") -> OptimizationProblem:
+    """``people`` x ``num_shifts`` binaries, every shift staffed by two."""
+    names = [[f"p{p}_s{s}" for p in range(people)] for s in range(num_shifts)]
+    return OptimizationProblem.model_validate(
+        {
+            "name": "roster",
+            "variables": [{"name": name} for shift in names for name in shift],
+            "objective": {
+                "direction": "minimize",
+                "linear_terms": [
+                    {"variable": name, "coefficient": 1 + index % 3}
+                    for shift in names
+                    for index, name in enumerate(shift)
+                ],
+            },
+            "constraints": [
+                {
+                    "id": f"staffed_{index}",
+                    "type": "hard",
+                    "terms": [{"variable": name, "coefficient": 1} for name in shift],
+                    "operator": operator,
+                    "rhs": 2,
+                }
+                for index, shift in enumerate(names)
+            ],
+        }
+    )
+
+
+def at_most_one_of(groups, num_variables: int) -> OptimizationProblem:
+    """Maximize the number chosen, at most one per group: a packing problem,
+    and an independent-set problem when every group is a pair."""
+    return OptimizationProblem.model_validate(
+        {
+            "name": "packing",
+            "variables": [{"name": f"v{index}"} for index in range(num_variables)],
+            "objective": {
+                "direction": "maximize",
+                "linear_terms": [
+                    {"variable": f"v{index}", "coefficient": 1} for index in range(num_variables)
+                ],
+            },
+            "constraints": [
+                {
+                    "id": f"group_{number}",
+                    "type": "hard",
+                    "terms": [{"variable": f"v{index}", "coefficient": 1} for index in group],
+                    "operator": "<=",
+                    "rhs": 1,
+                }
+                for number, group in enumerate(groups)
+            ],
         }
     )
 
@@ -727,6 +785,119 @@ class TestStructureFit:
         assert entry.rank > by_name(result, "simulated_annealing").rank
 
 
+class TestExactCountStrength:
+    """2026-12-24: ``strong_on_exact_counts`` matched against problems whose
+    every variable is under a hard "exactly N" rule."""
+
+    REGISTRY_ORDER = ["simulated_annealing", "tabu", "simulated_bifurcation"]
+
+    def local_heuristics(self, result) -> list[str]:
+        return [e.backend for e in result.recommendations if e.backend in self.REGISTRY_ORDER]
+
+    def test_the_declared_strength_leads_the_local_heuristics(self, registry):
+        result = recommend(roster(20), registry, ExecutionPolicy(), compilers())
+
+        assert [e.backend for e in result.recommendations[:3]] == [
+            "tabu",
+            "simulated_annealing",
+            "simulated_bifurcation",
+        ]
+        assert by_name(result, "tabu").reasons == [
+            "R_LOCAL_HEURISTIC",
+            "R_EXACT_COUNT_STRENGTH",
+        ]
+        assert by_name(result, "simulated_annealing").reasons == ["R_LOCAL_HEURISTIC"]
+        assert by_name(result, "simulated_bifurcation").reasons == [
+            "R_LOCAL_HEURISTIC",
+            "R_PENALTY_WEAKNESS",
+        ]
+
+    def test_a_fitting_exhaustive_backend_still_ranks_first(self, registry):
+        result = recommend(roster(3), registry, ExecutionPolicy(), compilers())
+        assert [e.backend for e in result.recommendations[:4]] == [
+            "exact",
+            "tabu",
+            "simulated_annealing",
+            "simulated_bifurcation",
+        ]
+        assert by_name(result, "exact").reasons == ["R_EXACT_FITS"]
+
+    @pytest.mark.parametrize(
+        "problem",
+        [
+            pytest.param(
+                at_most_one_of([range(i, i + 5) for i in range(0, 40, 4)], 41), id="packing"
+            ),
+            pytest.param(
+                at_most_one_of([(i, (i + 1) % 40) for i in range(40)], 40), id="independent-set"
+            ),
+            pytest.param(roster(20, operator=">="), id="at-least-two-per-shift"),
+        ],
+    )
+    def test_other_counting_problems_keep_their_order(self, registry, problem):
+        # The annealer was measured to be the better one on packing,
+        # independent set and covering; "at least" is written like covering.
+        result = recommend(problem, registry, ExecutionPolicy(), compilers())
+        assert self.local_heuristics(result) == self.REGISTRY_ORDER
+        for entry in result.recommendations:
+            assert "R_EXACT_COUNT_STRENGTH" not in entry.reasons
+
+    @pytest.mark.parametrize(("num_shifts", "expected"), [(400, True), (401, False)])
+    def test_the_size_limit_is_inclusive_at_2000(self, registry, num_shifts, expected):
+        result = recommend(roster(num_shifts), registry, ExecutionPolicy(), compilers())
+        tabu = by_name(result, "tabu")
+        assert tabu.estimated_compiled_variables == 5 * num_shifts
+        assert ("R_EXACT_COUNT_STRENGTH" in tabu.reasons) is expected
+        assert (self.local_heuristics(result) == self.REGISTRY_ORDER) is not expected
+
+    def test_a_cqm_backend_is_never_matched(self, monkeypatch, registry):
+        make_remotes_available(monkeypatch, registry)
+        cqm = registry.get("leap_hybrid_cqm")
+        declared = cqm.capabilities.model_copy(update={"strong_on_exact_counts": True})
+        monkeypatch.setattr(type(cqm), "capabilities", property(lambda self: declared))
+        result = recommend(roster(20), registry, ExecutionPolicy(allow_remote=True), compilers())
+        assert by_name(result, "leap_hybrid_cqm").reasons == ["R_NATIVE_CONSTRAINTS"]
+
+    def test_the_strength_decides_over_a_declared_penalty_weakness(self, monkeypatch, registry):
+        # The shape is a special case of the penalty-dominated one, so a
+        # backend can declare both and match both.
+        both = registry.get("simulated_bifurcation")
+        declared = both.capabilities.model_copy(update={"strong_on_exact_counts": True})
+        monkeypatch.setattr(type(both), "capabilities", property(lambda self: declared))
+        result = recommend(roster(20), registry, ExecutionPolicy(), compilers())
+        assert self.local_heuristics(result) == [
+            "tabu",
+            "simulated_bifurcation",
+            "simulated_annealing",
+        ]
+        assert by_name(result, "simulated_bifurcation").reasons == [
+            "R_LOCAL_HEURISTIC",
+            "R_EXACT_COUNT_STRENGTH",
+        ]
+
+    def test_the_shape_is_worked_out_once_per_recommend(self, monkeypatch, registry):
+        from annealbridge.orchestration import routing
+
+        for name in ("simulated_annealing", "simulated_bifurcation"):
+            backend = registry.get(name)
+            declared = backend.capabilities.model_copy(update={"strong_on_exact_counts": True})
+            monkeypatch.setattr(
+                type(backend), "capabilities", property(lambda self, caps=declared: caps)
+            )
+        calls = []
+        original = routing.is_exact_count_cover
+
+        def counted(*args):
+            calls.append(args)
+            return original(*args)
+
+        monkeypatch.setattr(routing, "is_exact_count_cover", counted)
+        result = recommend(roster(20), registry, ExecutionPolicy(), compilers())
+        # All three declare it, so registry order decides among them.
+        assert self.local_heuristics(result) == self.REGISTRY_ORDER
+        assert len(calls) == 1
+
+
 class TestReasonCatalog:
     def test_every_reason_code_has_a_description(self):
         assert set(REASON_DESCRIPTIONS) == ALL_REASON_CODES
@@ -753,6 +924,8 @@ class TestReasonCatalog:
             # 2026-09-17: R_DENSE_STRENGTH (R_PENALTY_WEAKNESS comes from
             # the knapsack scenarios above).
             (dense_problem(500), ExecutionPolicy()),
+            # 2026-12-24: R_EXACT_COUNT_STRENGTH.
+            (roster(3), ExecutionPolicy()),
         ]
         seen: set[str] = set()
         for problem, policy in scenarios:

@@ -2,9 +2,9 @@
 
 ``effective_hard_constraints`` / ``coupled_variable_pairs`` /
 ``estimate_interaction_density`` / ``is_large_dense`` /
-``is_penalty_dominated`` are the pure-arithmetic shapes that a backend's
-``strong_on_large_dense`` and ``weak_on_penalty_dominated`` declarations are
-matched against, so they decide which backend ``recommend`` names first. The
+``is_exact_count_cover`` / ``is_penalty_dominated`` are the pure-arithmetic
+shapes that a backend's ``strong_on_large_dense``, ``strong_on_exact_counts``
+and ``weak_on_penalty_dominated`` declarations are matched against, so they decide which backend ``recommend`` names first. The
 thresholds are a judgement call; what must not drift silently is *where* the
 boundary sits and what counts as being on either side of it, so both are
 pinned here by enumeration rather than by one happy-path example.
@@ -21,11 +21,13 @@ import pytest
 from annealbridge.models import Constraint, LinearTerm, OptimizationProblem
 from annealbridge.validation.estimates import (
     DENSE_INTERACTION_RATIO_THRESHOLD,
+    EXACT_COUNT_VARIABLES_LIMIT,
     LARGE_DENSE_VARIABLES_THRESHOLD,
     coupled_variable_pairs,
     effective_hard_constraints,
     estimate_compiled_variables,
     estimate_interaction_density,
+    is_exact_count_cover,
     is_large_dense,
     is_penalty_dominated,
 )
@@ -428,6 +430,182 @@ class TestIsLargeDense:
         problem = make_problem(10, quadratic_pairs=itertools.combinations(range(10), 2))
         assert estimate_interaction_density(problem) == 1.0
         assert is_large_dense(problem, 10, "bqm") is False
+
+
+# --------------------------------------------------------------------------
+# is_exact_count_cover
+# --------------------------------------------------------------------------
+
+
+def hard_constraint(coefficients, operator: str, rhs: float, identifier: str) -> Constraint:
+    """A hard constraint from ``(index, coefficient)`` pairs, repeats allowed."""
+    return Constraint(
+        id=identifier,
+        type="hard",
+        terms=[
+            LinearTerm(variable=f"x{index}", coefficient=coefficient)
+            for index, coefficient in coefficients
+        ],
+        operator=operator,
+        rhs=rhs,
+    )
+
+
+# Exactly one of x0, x1 and exactly one of x2, x3: every variable is covered.
+FIRST_PAIR = equality_constraint([0, 1], identifier="first")
+SECOND_PAIR = equality_constraint([2, 3], identifier="second")
+
+
+class TestIsExactCountCover:
+    @staticmethod
+    def matches(*constraints, estimated_variables=4, model_type="bqm") -> bool:
+        problem = with_constraints(make_problem(4), *constraints)
+        return is_exact_count_cover(problem, estimated_variables, model_type)
+
+    def test_every_variable_under_an_exactly_rule(self):
+        assert self.matches(FIRST_PAIR, SECOND_PAIR) is True
+
+    def test_the_limit_is_inclusive_at_2000(self):
+        assert EXACT_COUNT_VARIABLES_LIMIT == 2000
+        assert self.matches(FIRST_PAIR, SECOND_PAIR, estimated_variables=2000) is True
+        assert self.matches(FIRST_PAIR, SECOND_PAIR, estimated_variables=2001) is False
+
+    @pytest.mark.parametrize("model_type", ["cqm", None])
+    def test_only_the_bqm_path_has_the_shape(self, model_type):
+        assert self.matches(FIRST_PAIR, SECOND_PAIR, model_type=model_type) is False
+
+    def test_without_a_hard_constraint_it_is_not_the_shape(self):
+        soft = equality_constraint(range(4), constraint_type="soft")
+        assert self.matches() is False
+        assert self.matches(soft) is False
+
+    def test_a_soft_constraint_neither_covers_nor_disqualifies(self):
+        soft = Constraint(
+            id="soft",
+            type="soft",
+            terms=[
+                LinearTerm(variable="x2", coefficient=1),
+                LinearTerm(variable="x3", coefficient=5),
+            ],
+            operator="==",
+            rhs=1,
+            weight=1.0,
+        )
+        assert self.matches(FIRST_PAIR, soft) is False
+        assert self.matches(FIRST_PAIR, SECOND_PAIR, soft) is True
+
+    @pytest.mark.parametrize(
+        ("coefficients", "expected"),
+        [([1, 1], True), ([3, 3], True), ([1, 2], False), ([1, -1], False)],
+        ids=["ones", "equal-threes", "one-and-two", "opposite-signs"],
+    )
+    @pytest.mark.parametrize("operator", ["==", "<="])
+    def test_coefficients_must_be_equal_within_a_constraint(
+        self, coefficients, expected, operator
+    ):
+        # The third constraint, whatever its operator, on top of a full cover.
+        # ``rhs`` 0 keeps every variant effective; only equality matters here.
+        third = hard_constraint(zip([0, 2], coefficients, strict=True), operator, 0, "third")
+        problem = with_constraints(make_problem(4), FIRST_PAIR, SECOND_PAIR, third)
+        assert len(effective_hard_constraints(problem)) == 3
+        assert is_exact_count_cover(problem, 4, "bqm") is expected
+
+    def test_two_constraints_may_use_different_coefficients(self):
+        threes = hard_constraint([(2, 3), (3, 3)], "==", 3, "threes")
+        assert self.matches(FIRST_PAIR, threes) is True
+
+    def test_one_uncovered_variable_is_enough_to_disqualify(self):
+        assert self.matches(equality_constraint([0, 1, 2])) is False
+        assert self.matches(equality_constraint([0, 1, 2, 3])) is True
+
+    def test_a_variable_only_under_an_at_most_rule_is_uncovered(self):
+        at_most = inequality_constraint([2, 3], "<=", 1, identifier="at-most")
+        assert self.matches(FIRST_PAIR, at_most) is False
+        assert self.matches(FIRST_PAIR, SECOND_PAIR, at_most) is True
+
+    def test_at_least_does_not_cover(self):
+        at_least = inequality_constraint([2, 3], ">=", 1, identifier="at-least")
+        assert self.matches(FIRST_PAIR, at_least) is False
+        assert self.matches(inequality_constraint(range(4), ">=", 2)) is False
+
+    def test_exactly_zero_does_not_cover(self):
+        none_of = hard_constraint([(2, 1), (3, 1)], "==", 0, "none-of")
+        assert self.matches(FIRST_PAIR, none_of) is False
+        assert self.matches(FIRST_PAIR, SECOND_PAIR, none_of) is True
+
+    def test_repeated_terms_are_accumulated_first(self):
+        # x2 appears twice: 1 + 1 equals x3's 2, so the constraint counts.
+        summed = hard_constraint([(2, 1), (2, 1), (3, 2)], "==", 2, "summed")
+        assert self.matches(FIRST_PAIR, summed) is True
+        # Equal term by term, but 2 against 1 once accumulated.
+        uneven = hard_constraint([(2, 1), (2, 1), (3, 1)], "==", 1, "uneven")
+        assert self.matches(FIRST_PAIR, uneven) is False
+
+    def test_terms_that_cancel_do_not_cover(self):
+        cancelled = hard_constraint([(2, 1), (3, 1), (3, -1)], "==", 1, "cancelled")
+        assert self.matches(FIRST_PAIR, cancelled) is False
+
+    def test_a_redundant_constraint_is_not_looked_at(self):
+        # 1*x0 + 2*x2 <= 3 always holds: its unequal coefficients reach no
+        # compiled model, so they do not disqualify the problem.
+        redundant = hard_constraint([(0, 1), (2, 2)], "<=", 3, "redundant")
+        assert self.matches(FIRST_PAIR, SECOND_PAIR, redundant) is True
+        assert self.matches(REDUNDANT_HARD) is False
+
+    @pytest.mark.parametrize(
+        ("variable_type", "expected"), [("binary", True), ("integer", False)]
+    )
+    def test_an_integer_variable_disqualifies(self, variable_type, expected):
+        extra = {"name": "n", "type": variable_type}
+        if variable_type == "integer":
+            extra |= {"lower_bound": 0, "upper_bound": 1}
+        problem = OptimizationProblem.model_validate(
+            {
+                "version": "1.1",
+                "name": "mixed",
+                "variables": [{"name": "x0"}, {"name": "x1"}, extra],
+                "objective": {"direction": "minimize", "linear_terms": []},
+                "constraints": [
+                    {
+                        "id": "one",
+                        "type": "hard",
+                        "terms": [
+                            {"variable": name, "coefficient": 1} for name in ("x0", "x1", "n")
+                        ],
+                        "operator": "==",
+                        "rhs": 1,
+                    }
+                ],
+            }
+        )
+        assert is_exact_count_cover(problem, 3, "bqm") is expected
+
+    def test_a_cardinality_constraint_counts_like_the_linear_form(self):
+        problem = OptimizationProblem.model_validate(
+            {
+                "version": "1.2",
+                "name": "cardinality",
+                "variables": [{"name": "x0"}, {"name": "x1"}],
+                "objective": {"direction": "minimize", "linear_terms": []},
+                "constraints": [],
+                "cardinality_constraints": [
+                    {
+                        "id": "one",
+                        "type": "hard",
+                        "variables": ["x0", "x1"],
+                        "operator": "==",
+                        "rhs": 1,
+                    }
+                ],
+            }
+        )
+        assert is_exact_count_cover(problem, 2, "bqm") is True
+
+    def test_it_is_penalty_dominated_and_never_large_dense(self, dense_instances):
+        problem = with_constraints(dense_instances["dense_500"], equality_constraint(range(500)))
+        assert is_exact_count_cover(problem, 500, "bqm") is True
+        assert is_penalty_dominated(problem, "bqm") is True
+        assert is_large_dense(problem, 500, "bqm") is False
 
 
 # --------------------------------------------------------------------------

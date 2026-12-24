@@ -9,7 +9,9 @@ output is correct (spec §13 and the ``test_cardinality_*`` modules are). Every
 recorded section -- compiled models and estimates, the CQM variable domains,
 fixed-sample validation, the recommendation, the post-processing costs, the
 whitelisted exact solve (infeasibility diagnostics included) and the BQM
-trace kinds (slack or pairwise) -- must stay exactly unchanged. Each problem
+trace kinds (slack or pairwise) -- must stay exactly unchanged, except the
+recommendation of the problems in ``EXACT_COUNT_PROBLEMS``, held to the
+recording plus one named change. Each problem
 and each section is its own case, so a failure names the section that moved.
 
 The comparison goes through a ``json`` round-trip on both sides so tuples and
@@ -20,12 +22,25 @@ import json
 
 import pytest
 
+from tests.golden.exact_count_ranking import with_exact_count_ranking
 from tests.golden.record_schema_1_2_golden import (
     GOLDEN_PATH,
     PROBLEMS,
     RECORDED_FROM,
     SECTIONS,
 )
+
+# Every variable of these is under a hard "exactly N" rule, so since 2026-12-24
+# their recommendation ranks tabu ahead of simulated_annealing. The recording
+# is unchanged; see ``tests/golden/exact_count_ranking.py``.
+EXACT_COUNT_PROBLEMS = {
+    "example_exam_timetabling",
+    "example_shift_scheduling_v1_2",
+    "hard_exactly_one",
+    "hard_exactly_two",
+    "infeasible_exactly_one_and_two",
+    "infeasible_exactly_one_and_two_unique_closest",
+}
 
 
 @pytest.fixture(scope="module")
@@ -71,4 +86,7 @@ def test_section_is_bit_identical_to_the_recording(golden, name, section):
     # The fixed sample rows are replayed from the recording rather than drawn
     # again, so numpy's random stream is never part of the comparison.
     current = SECTIONS[section](problem, recorded["sample_rows"])
-    assert _round_trip(current) == _round_trip(recorded[section])
+    expected = recorded[section]
+    if section == "recommend" and name in EXACT_COUNT_PROBLEMS:
+        expected = with_exact_count_ranking(expected)
+    assert _round_trip(current) == _round_trip(expected)

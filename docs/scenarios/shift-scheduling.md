@@ -100,9 +100,11 @@ About this result:
   assistant's answer will differ.
 - Your roster can differ too. Several rosters are equally good, and the
   assistant may use a different search method from the example.
-- The first answer is not always the best one. In 20 trial runs with the method
-  the assistant tries first, every roster kept all the rules that must hold, but
-  only 3 were as good as the one above. The others missed one or two wishes,
+- The first answer is not always the best one. For this request the assistant
+  tries `tabu` first, and in 20 trial runs it always found a roster as good as
+  the one above. Another method, `simulated_annealing`, also kept all the rules
+  that must hold in 20 trial runs, but only 3 of its rosters were as good. The
+  others missed one or two wishes,
   gave up to three shifts to people who prefer the other kind, or both. If a
   wish you care about was missed, ask for a better roster: "please search longer
   or try another method".
@@ -158,8 +160,9 @@ run took.
 | 20 | 14 | 3 | 4 | 840 | 5 of 5, up to 2 s | 5 of 5, up to 4 s | 0 of 5, up to 7 s |
 | 30 | 28 | 3 | 6 | 2,520 | 5 of 5, up to 5 s | 5 of 5, up to 4 min | 0 of 5, up to 26 s |
 
-- `simulated_annealing` is the method the assistant is told to try first for
-  rosters like these.
+- For rosters like these the assistant is told to try `tabu` first, and
+  `simulated_annealing` for the largest size. `tabu` takes longer but usually
+  finds a better roster.
 - Wherever a roster was found, it also kept every wished day off.
 - **`simulated_bifurcation` found nothing for the two largest sizes**, although a
   roster existed. "Not found" really does not mean "impossible".

@@ -137,7 +137,12 @@ end `infeasible` — and records for each:
 
 Each problem and each section is its own test case, so a failure names the
 section that moved, and every recorded problem must be `1.0` or `1.1`. Like
-the first golden it is never re-recorded to make a test pass.
+the first golden it is never re-recorded to make a test pass. When a change is
+meant to alter a recorded section, the replay test names the affected problems
+and applies that one change to the recording before comparing. The only case so
+far is `tests/golden/exact_count_ranking.py`: `recommend` now ranks `tabu`
+ahead of `simulated_annealing` on problems whose every variable is under a hard
+"exactly N" rule, in this golden and in the schema `1.2` one below.
 
 The behaviour of schema `1.2` itself — the pairwise encoding, `==` / `<=` /
 `>=` cardinality constraints, soft ones, mixes with linear constraints and

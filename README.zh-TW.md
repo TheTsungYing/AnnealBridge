@@ -286,8 +286,8 @@ agent 永遠不必寫 QUBO 矩陣、penalty 權重、slack 變數或整數編碼
 | Backend | 類型 | 路徑 | 說明 |
 | --- | --- | --- | --- |
 | `exact` | 本地 | BQM | 窮舉所有變數組合；編譯後變數預設上限 24 個（可設定） |
-| `simulated_annealing` | 本地 | BQM | 啟發式；通用首選，三者中在小型或含硬限制的問題上最強；支援 `num_reads`、`num_sweeps`、`seed` |
-| `tabu` | 本地 | BQM | 啟發式多起點 tabu search，對稠密 QUBO 尤其強；稠密問題一旦夠大就優先選它；支援 `num_reads`、`seed` |
+| `simulated_annealing` | 本地 | BQM | 啟發式；通用首選，三者中在小型或含硬限制的問題上最強，但排班、指派這類問題以 `tabu` 較好；支援 `num_reads`、`num_sweeps`、`seed` |
+| `tabu` | 本地 | BQM | 啟發式多起點 tabu search，對稠密 QUBO 尤其強；稠密問題一旦夠大就優先選它，中等規模的排班、指派等問題也是；支援 `num_reads`、`seed` |
 | `simulated_bifurcation` | 本地 | BQM | 啟發式稠密矩陣動力學（Goto et al. 2021），大型稠密且無限制的 QUBO 首選，對硬限制會編成 penalty 的問題較弱；支援 `num_reads`、`num_sweeps`、`seed`；可用 `[gpu]` 走 CUDA |
 | `dwave_qpu` | 遠端 | BQM | 透過 `EmbeddingComposite` 使用 D-Wave 量子退火機 |
 | `leap_hybrid_bqm` | 遠端 | BQM | D-Wave Leap hybrid BQM solver |

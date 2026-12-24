@@ -330,6 +330,33 @@ class TestRecommendFollowsTheDeclaration:
         assert entry.reasons == ["R_REMOTE"]
         assert fake.solve_calls == 0
 
+    def test_declared_exact_count_strength_moves_it_ahead_without_a_name(
+        self, monkeypatch, service, fake
+    ):
+        """2026-12-24: as a local backend the fake, registered last, ranks
+        last among the undeclared heuristics; declaring
+        ``strong_on_exact_counts`` is all it takes to pass them on a problem
+        whose every variable is under an exactly-N rule."""
+        payload = json.loads((EXAMPLES_DIR / "assignment.json").read_text(encoding="utf-8"))
+        assignment = OptimizationProblem.model_validate(payload)
+        local = fake.capabilities.model_copy(update={"remote": False})
+
+        def ranking(caps):
+            monkeypatch.setattr(type(fake), "capabilities", property(lambda self: caps))
+            entries = service.recommend(assignment).recommendations
+            order = [e.backend for e in entries]
+            (entry,) = [e for e in entries if e.backend == FAKE_DECLARED_NAME]
+            return order, entry.reasons
+
+        order, reasons = ranking(local)
+        assert order.index(FAKE_DECLARED_NAME) > order.index("simulated_annealing")
+        assert reasons == ["R_LOCAL_HEURISTIC"]
+
+        order, reasons = ranking(local.model_copy(update={"strong_on_exact_counts": True}))
+        assert order.index(FAKE_DECLARED_NAME) < order.index("simulated_annealing")
+        assert reasons == ["R_LOCAL_HEURISTIC", "R_EXACT_COUNT_STRENGTH"]
+        assert fake.solve_calls == 0
+
     def test_every_default_backend_is_still_ranked(self, service, registry):
         result = service.recommend(make_knapsack())
         assert sorted(e.backend for e in result.recommendations) == sorted(

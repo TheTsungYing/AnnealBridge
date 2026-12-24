@@ -10,8 +10,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Upgrade notes
 
 The problem schema, the error codes, the Python API, the CLI and the settings
-are unchanged. So are the MCP tools other than `solve_optimization`.
+are unchanged. So are the MCP tools other than `solve_optimization`, except for
+the order `recommend_backend` gives.
 
+- **`recommend` puts `tabu` first for rosters and similar problems.** On a
+  problem of up to 2,000 compiled variables where every variable is under a
+  hard "exactly N" rule (rosters, assignments, tours, timetables), the first
+  local heuristic is now `tabu` instead of `simulated_annealing`, with the new
+  reason code `R_EXACT_COUNT_STRENGTH`. An `exact` that fits still comes first.
+  An agent that runs the first usable entry gets better answers and waits
+  longer: up to 28 seconds when solves ran one at a time, and up to 135 seconds
+  on a fully busy machine. Such a solve practically cannot be stopped part-way,
+  neither by `solver.wall_clock_limit_seconds` nor by cancelling, so a host with
+  a short tool timeout needs a longer one; `docs/mcp.md` shows the setting for
+  Codex. A document that names its backend runs on that backend as before.
 - **`solve_optimization` over MCP returns less by default.** In every returned
   solution and in `infeasibility.closest_candidate`, `constraint_evaluations`
   no longer lists the hard constraints that are satisfied and `variables` no
@@ -33,6 +45,9 @@ are unchanged. So are the MCP tools other than `solve_optimization`.
 
 ### Added
 
+- `SolverCapabilities.strong_on_exact_counts`, `False` unless a backend
+  declares it, and the recommendation reason code `R_EXACT_COUNT_STRENGTH`.
+  Only `tabu` declares it.
 - Optional argument `detail` of the MCP tool `solve_optimization`:
   `"compact"`, the default, or `"full"` for every constraint, every variable
   and every violation rate. Any other value is refused.
@@ -42,10 +57,23 @@ are unchanged. So are the MCP tools other than `solve_optimization`.
   problem. It holds what no longer fits into the instructions.
 - `docs/mcp.md` lists the length limits of the hosts that are known, with
   their sources, and tests hold the instructions and the tool descriptions
-  within them. Its Codex configuration now waits for the server to be ready.
+  within them. Its Codex configuration now waits for the server to be ready
+  and allows a tool call 300 seconds.
 
 ### Changed
 
+- **`recommend` ranks `tabu` ahead of `simulated_annealing` where it was
+  measured to be better.** The annealer used to lead every problem with a hard
+  constraint only because it is registered first. Over 3,123 solves, on rosters
+  of 102, 960, 1,440 and 1,920 compiled variables its answers were on average
+  7.3%, 12.5%, 46.4% and 84.3% away from the best known one, those of `tabu`
+  0.5%, 3.1%, 3.9% and 5.0%. The new order applies only on the bqm path, up to
+  2,000 compiled variables, when all variables are binary, each effective hard
+  constraint has equal coefficients, and every variable is in a hard `==`
+  constraint with a positive `rhs`. Everything else keeps its order: packing,
+  independent-set and covering problems, where the annealer is the better one,
+  and also rosters written with "at least N" or above the limit. See
+  `docs/backends.md` for the measurements and for what the rule gives up.
 - **MCP solve results are short enough to reach the model.** A roster for
   twelve people and fourteen days came back as 80,000 to 128,000 characters of
   text per solution, depending on the MCP SDK version, nearly all of it

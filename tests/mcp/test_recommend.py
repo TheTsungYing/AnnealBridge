@@ -33,6 +33,22 @@ async def test_knapsack_ranks_exact_first(load_example):
     assert content["recommendations"][0]["usable"] is True
 
 
+async def test_the_week_roster_puts_the_exact_count_strength_first(load_example):
+    content = await recommend(load_example("shift_scheduling_week.json"))
+
+    usable = [e for e in content["recommendations"] if e["usable"]]
+    # 102 compiled variables: too large for the exhaustive backend, so the
+    # local heuristics lead.
+    assert [e["backend"] for e in usable] == [
+        "tabu",
+        "simulated_annealing",
+        "simulated_bifurcation",
+    ]
+    assert usable[0]["rank"] == 1
+    assert usable[0]["reasons"] == ["R_LOCAL_HEURISTIC", "R_EXACT_COUNT_STRENGTH"]
+    assert usable[0]["estimated_compiled_variables"] == 102
+
+
 async def test_remote_backends_are_unusable_under_the_default_policy(load_example):
     content = await recommend(load_example("knapsack.json"))
     registry = server.get_state().registry

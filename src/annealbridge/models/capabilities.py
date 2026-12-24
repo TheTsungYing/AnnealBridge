@@ -283,8 +283,8 @@ class SolverCapabilities(BaseModel):
         ),
     )
     # Structure affinity (2026-09-17): what a backend declares about the
-    # problem shapes it was measured on. Routing reads these two flags and
-    # the problem's shape only; it knows no backend by name.
+    # problem shapes it was measured on. Routing reads these flags and the
+    # problem's shape only; it knows no backend by name.
     strong_on_large_dense: bool = Field(
         default=False,
         description=(
@@ -293,6 +293,18 @@ class SolverCapabilities(BaseModel):
             "no effective hard constraint. On such a problem recommend ranks "
             "it ahead of the other backends in its tier (R_DENSE_STRENGTH); "
             "elsewhere, and on the cqm path, the flag has no effect."
+        ),
+    )
+    strong_on_exact_counts: bool = Field(
+        default=False,
+        description=(
+            "Whether the backend was measured to reach better answers than "
+            "its peers on bqm models of moderate size whose hard constraints "
+            "only count binary variables and require an exact number of "
+            "them, every variable being in such a constraint. On such a "
+            "problem recommend ranks it ahead of the other backends in its "
+            "tier (R_EXACT_COUNT_STRENGTH); elsewhere, and on the cqm path, "
+            "the flag has no effect."
         ),
     )
     weak_on_penalty_dominated: bool = Field(

@@ -341,12 +341,15 @@ For a problem with integer variables the reasons also carry
 `INTEGER_QUADRATIC_BLOWUP` warning). Only the last one changes the order, and
 only by moving that backend behind the others.
 
-Two further codes reflect a structural preference a backend declares for
+Three further codes reflect a structural preference a backend declares for
 itself: `R_DENSE_STRENGTH` on a large dense problem with no effective hard
-constraint, and `R_PENALTY_WEAKNESS` on a bqm-path problem that has one — as
+constraint, `R_EXACT_COUNT_STRENGTH` on a problem of up to 2,000 compiled
+variables where every variable is under a hard "exactly N" rule (a roster, an
+assignment), which puts `tabu` first among the local heuristics, and
+`R_PENALTY_WEAKNESS` on a bqm-path problem that has one — as
 the knapsack above does, which is why `simulated_bifurcation` falls to the
-back of the local heuristics. Both reorder backends only *inside* the tier
-they already share, so neither moves a heuristic past a fitting `exact` or
+back of the local heuristics. All three reorder backends only *inside* the tier
+they already share, so none moves a heuristic past a fitting `exact` or
 touches the remote backends. See
 [Backends](backends.md#how-recommend-orders-the-local-heuristics).
 

@@ -204,18 +204,20 @@ class TestSeedRange:
 
 
 class TestStructureAffinity:
-    """``strong_on_large_dense`` / ``weak_on_penalty_dominated`` (2026-09-17).
+    """``strong_on_large_dense`` / ``weak_on_penalty_dominated`` (2026-09-17)
+    and ``strong_on_exact_counts`` (2026-12-24).
 
     What a backend claims about the problem *shapes* it was measured on.
-    Both default to "no claim", so a backend written before the fields
-    existed keeps the neutral position, and the two are independent: a
+    All default to "no claim", so a backend written before the fields
+    existed keeps the neutral position, and they are independent: a
     backend may be strong on one shape and weak on another, so declaring
-    both is legal rather than contradictory.
+    several is legal rather than contradictory.
     """
 
     def test_no_claim_is_the_default(self):
         caps = make_capabilities()
         assert caps.strong_on_large_dense is False
+        assert caps.strong_on_exact_counts is False
         assert caps.weak_on_penalty_dominated is False
 
     @pytest.mark.parametrize(
@@ -237,13 +239,14 @@ class TestStructureAffinity:
         # heuristics that were benchmarked against the annealer claim
         # anything, and every remote backend stays neutral.
         declared = {
-            "tabu": (True, False),
-            "simulated_bifurcation": (True, True),
+            "tabu": (True, True, False),
+            "simulated_bifurcation": (True, False, True),
         }
         registry = SolverRegistry.default()
         for name in registry.names():
             caps = registry.get(name).capabilities
             assert (
                 caps.strong_on_large_dense,
+                caps.strong_on_exact_counts,
                 caps.weak_on_penalty_dominated,
-            ) == declared.get(name, (False, False)), name
+            ) == declared.get(name, (False, False, False)), name

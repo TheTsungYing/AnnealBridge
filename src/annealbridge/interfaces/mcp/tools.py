@@ -327,11 +327,13 @@ async def recommend_backend(
     backends of the same kind, R_DENSE_STRENGTH marks one that declares it reaches
     the same energy as its peers in a fraction of the time on large dense
     unconstrained models, when this problem is one (ranked ahead of its
-    neighbours), and R_PENALTY_WEAKNESS one that declares a lower hit rate on
-    models whose hard constraints compile to penalties, when this problem has an
-    effective hard constraint (ranked behind them). Both are bqm-path shapes, so a
-    backend that compiles to cqm is never matched, and neither changes which
-    backends are usable.
+    neighbours), R_EXACT_COUNT_STRENGTH one that declares better answers, at the
+    price of time, when every variable is under a hard "exactly N" rule and the
+    hard rules only count (ranked ahead too), and R_PENALTY_WEAKNESS one that
+    declares a lower hit rate on models whose hard constraints compile to
+    penalties, when this problem has an effective hard constraint (ranked behind
+    them). All are bqm-path shapes, so a backend that compiles to cqm is never
+    matched, and none changes which backends are usable.
 
     A document that does not fit the schema comes back as valid: false with every
     such error at once (UNKNOWN_FIELD, MISSING_FIELD or INVALID_FIELD_VALUE) and

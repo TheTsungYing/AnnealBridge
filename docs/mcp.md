@@ -322,7 +322,8 @@ instructions too long to arrive:
   [resources](#resources) are listed there too;
 - how to choose a backend, including what the reason codes mean — an
   exhaustive backend that fits proves optimality, `R_DENSE_STRENGTH` marks a
-  local heuristic that reaches the same energy faster on this problem's shape
+  local heuristic that reaches the same energy faster on this problem's shape,
+  `R_EXACT_COUNT_STRENGTH` one that finds better answers on it but takes longer
   and `R_PENALTY_WEAKNESS` one with a lower hit rate on it;
 - how to read an `infeasible` result, including that an exhaustive backend, if
   `recommend_backend` lists one as usable, settles the question;
@@ -627,10 +628,10 @@ the backend compiles to cqm and takes integers as they are,
 `INTEGER_QUADRATIC_BLOWUP` warning — a backend carrying that code is ranked
 after the ones without it.
 
-Two further reason codes order the **local heuristics among themselves**, from
-a structural preference each backend declares and that was measured, not
-guessed. Both are matched only on the **bqm path**: a backend that compiles to
-cqm never carries either, whatever it declares.
+Three further reason codes order the **local heuristics among themselves**,
+from a structural preference each backend declares and that was measured, not
+guessed. All are matched only on the **bqm path**: a backend that compiles to
+cqm never carries any, whatever it declares.
 
 `R_DENSE_STRENGTH` says the backend declares that on a large dense model with
 no effective hard constraint it reaches the same energy as its peers in a
@@ -640,6 +641,16 @@ least `0.5`, and no effective hard constraint anywhere in the document.
 Density is the number of distinct variable pairs the model will couple divided
 by `m(m−1)/2` for the `m` declared variables, counting a pair once however
 many objective terms or constraints — hard or soft — contribute it.
+
+`R_EXACT_COUNT_STRENGTH` says the backend declares better answers on problems
+such as rosters and assignments, and that this problem is one: at most 2,000
+estimated compiled variables, all variables binary, equal coefficients within
+each effective hard constraint, and every variable in at least one hard `==`
+constraint with a positive `rhs`. The better answer takes longer: up to half a
+minute when it was measured one solve at a time, and over two minutes on a
+machine that was already fully busy. Such a solve practically cannot be stopped
+part-way, so a host that gives up on a tool call sooner needs a longer limit
+(see [Other MCP hosts](#other-mcp-hosts)).
 
 `R_PENALTY_WEAKNESS` says the backend declares a lower hit rate on models
 whose hard constraints compile to penalties, and that this problem is one: the
@@ -654,9 +665,10 @@ reorder peers and never make an unusable backend usable, never move a local
 backend ahead of a fitting `exact`, and never touch the remote backends. In
 practice, within the local heuristic tier (a fitting `exact` still ranks
 first): a large dense problem with no effective hard constraint ranks `tabu`,
-`simulated_bifurcation`, `simulated_annealing`; a problem with an effective
-hard constraint (the shipped knapsack example) ranks `simulated_annealing`,
-`tabu`, `simulated_bifurcation`; a small unconstrained one matches neither
+`simulated_bifurcation`, `simulated_annealing`; an exact-count problem (the
+shipped rosters) ranks `tabu`, `simulated_annealing`, `simulated_bifurcation`;
+any other problem with an effective hard constraint (the shipped knapsack)
+ranks `simulated_annealing`, `tabu`, `simulated_bifurcation`; a small unconstrained one matches no
 shape and keeps registry order, `simulated_annealing`, `tabu`,
 `simulated_bifurcation`.
 
@@ -666,7 +678,9 @@ problem that carries one effective hard constraint is ranked
 simulated bifurcation might finish far sooner, because the speed advantage was
 measured only on unconstrained instances. Faced with that combination, say in
 the answer that the ranking is playing safe and name the alternative, instead
-of presenting the top entry as the only option. See
+of presenting the top entry as the only option. Likewise a roster written with
+"at least N", or one above 2,000 compiled variables, keeps
+`simulated_annealing` first although `tabu` may find a better one. See
 [Backends](backends.md#how-recommend-orders-the-local-heuristics) for the
 measurements the thresholds come from.
 
@@ -1032,20 +1046,33 @@ args = ["--from", "annealbridge[mcp]", "annealbridge-mcp"]
 env = { ANNEALBRIDGE_ALLOW_REMOTE = "false" }
 required = true
 startup_timeout_sec = 60
+tool_timeout_sec = 300
 ```
 
-The last two lines make Codex wait until the server is ready. Without them it
-gives a server one second before it builds the first list of tools, and this
+`required` and `startup_timeout_sec` make Codex wait until the server is ready.
+Without them it gives a server one second before it builds the first list of tools, and this
 server took more than four in a test with Codex, so a request sent right away
-can be answered without it. `startup_timeout_sec` is the most Codex waits (10 seconds by
-default); the first `uvx` start can take longer still, so do the `--version`
+can be answered without it. `startup_timeout_sec` is the most Codex waits (30
+seconds by default in the source of `rust-v0.180.0`; the documentation still
+says 10, which is what versions up to 0.110 used); the first `uvx` start can
+take longer still, so do the `--version`
 warm-up from [Installation](#installation) first. The price of
 `required = true` is that Codex refuses to start when this server is not ready
 in time. To wait without that, leave the line out and set
 `mcp_optional_startup_grace_ms = 0` at the top level of the file, above every
 table: Codex then waits for each server's own `startup_timeout_sec`.
 
-Source: <https://learn.chatgpt.com/docs/extend/mcp.md?surface=cli>.
+`tool_timeout_sec` is how long Codex waits for one tool call. `tabu`, which
+`recommend_backend` puts first for rosters and similar problems, can take more
+than a minute on a busy machine (see
+[Backends](backends.md#where-the-exact-count-rule-comes-from)), and a call that
+runs out of time returns no answer at all. The default is 300 seconds in the
+source of `rust-v0.180.0`, but older versions wait 60 or 120, and the
+documentation still says 60; the line makes it 300 in all of them.
+
+Sources: <https://learn.chatgpt.com/docs/extend/mcp.md?surface=cli> and, for
+the two defaults,
+[`rmcp_client.rs`, `rust-v0.180.0`](https://github.com/openai/codex/blob/rust-v0.180.0/codex-rs/codex-mcp/src/rmcp_client.rs).
 
 ## Streamable HTTP
 

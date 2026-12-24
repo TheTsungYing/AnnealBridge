@@ -857,17 +857,24 @@ def estimate_encoded_interactions(
     return total
 
 
-# Problem shape for solver routing (2026-09-17). Two shapes, both pure
-# arithmetic over the raw problem, that a backend's ``strong_on_large_dense``
-# / ``weak_on_penalty_dominated`` declaration is matched against. Both are
-# shapes of the *bqm path*: that is where the measurements behind the two
+# Problem shape for solver routing (2026-09-17, the third shape 2026-12-24).
+# Three shapes, all pure arithmetic over the raw problem, that a backend's
+# ``strong_on_large_dense`` / ``strong_on_exact_counts`` /
+# ``weak_on_penalty_dominated`` declaration is matched against. All are
+# shapes of the *bqm path*: that is where the measurements behind the
 # declarations were taken, and where hard constraints become penalties. The
-# thresholds come from the measurements recorded in ``CHANGELOG.md`` and
+# large-dense thresholds come from the measurements recorded in ``CHANGELOG.md`` and
 # ``docs/backends.md``: on a fully dense ±1 SK instance the local heuristics
 # are close at 200 variables and clearly apart at 1000, and the small
 # hard-constrained examples are where the dense-matrix heuristic is weakest.
 LARGE_DENSE_VARIABLES_THRESHOLD = 500
 DENSE_INTERACTION_RATIO_THRESHOLD = 0.5
+# The largest compiled size of the exact-count shape, inclusive. It is the
+# upper edge of what was measured (``docs/backends.md``): on rosters of up to
+# 1920 compiled variables the tabu search gave clearly better answers than
+# the annealer in seconds, at 2880 it took about five minutes, and nothing
+# was measured in between.
+EXACT_COUNT_VARIABLES_LIMIT = 2000
 
 
 def _is_effective(constraint: Constraint, bounds: Bounds) -> bool:
@@ -966,6 +973,47 @@ def is_large_dense(
     if effective_hard_constraints(problem):
         return False
     return estimate_interaction_density(problem) >= DENSE_INTERACTION_RATIO_THRESHOLD
+
+
+def is_exact_count_cover(
+    problem: OptimizationProblem,
+    estimated_variables: int,
+    model_type: ModelType | None,
+) -> bool:
+    """The shape ``strong_on_exact_counts`` is declared for.
+
+    "Exactly N of these" rules that together reach every variable: rosters,
+    assignments, tours, timetables. On the bqm path only, and all of:
+
+    - at most :data:`EXACT_COUNT_VARIABLES_LIMIT` estimated compiled
+      variables (the caller's bqm estimate, slack bits included);
+    - every variable is binary. An integer variable is encoded into bits of
+      different weight, which is not the structure that was measured;
+    - at least one effective hard constraint, and within each of them all
+      effective coefficients are equal, so that it counts its variables
+      however it is written (repeated variables are accumulated first);
+    - every declared variable has a non-zero coefficient in at least one
+      effective hard ``==`` constraint with a positive rhs. A ``>=`` does not
+      count: on covering problems the annealer was measured to be better.
+
+    A special case of the penalty-dominated shape below, and never the large
+    dense one above, which has no effective hard constraint.
+    """
+    if model_type != "bqm" or estimated_variables > EXACT_COUNT_VARIABLES_LIMIT:
+        return False
+    if any(variable.type != "binary" for variable in problem.variables):
+        return False
+    hard_constraints = effective_hard_constraints(problem)
+    if not hard_constraints:
+        return False
+    covered: set[str] = set()
+    for constraint in hard_constraints:
+        coefficients = nonzero_coefficients(constraint.terms)
+        if len(set(coefficients.values())) != 1:
+            return False
+        if constraint.operator == "==" and constraint.rhs > 0:
+            covered.update(coefficients)
+    return all(variable.name in covered for variable in problem.variables)
 
 
 def is_penalty_dominated(problem: OptimizationProblem, model_type: ModelType | None) -> bool:

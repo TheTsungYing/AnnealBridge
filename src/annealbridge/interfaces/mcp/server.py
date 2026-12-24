@@ -251,8 +251,10 @@ Choosing solver.backend:
   local backend, run that one without asking: local backends are free. The
   reasons say why it leads: an exhaustive backend that fits proves
   optimality; among local heuristics, R_DENSE_STRENGTH marks one that
-  reaches the same energy faster on this problem's shape and
-  R_PENALTY_WEAKNESS one with a lower hit rate on it. Say in the answer
+  reaches the same energy faster on this problem's shape,
+  R_EXACT_COUNT_STRENGTH one that finds better answers on it but takes
+  longer and cannot be stopped at once, and R_PENALTY_WEAKNESS one with a
+  lower hit rate on it. Say in the answer
   which backend ran and why, and whether the result is the proven optimum
   (optimality_proven) - in one plain sentence, without backend identifiers,
   field names or reason codes unless the user asks.

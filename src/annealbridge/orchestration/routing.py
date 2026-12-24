@@ -46,7 +46,11 @@ from annealbridge.validation import (
     expand_problem,
     validate_expanded,
 )
-from annealbridge.validation.estimates import is_large_dense, is_penalty_dominated
+from annealbridge.validation.estimates import (
+    is_exact_count_cover,
+    is_large_dense,
+    is_penalty_dominated,
+)
 
 # Reason codes are a fixed vocabulary (spec §23.4); they are not error codes
 # and live outside the error catalog. A test checks every code emitted by
@@ -98,6 +102,13 @@ REASON_DESCRIPTIONS: dict[str, str] = {
         "Declares that on large dense unconstrained models it reaches the same "
         "energy as its peers in a fraction of the time, and this problem is "
         "one; ranked ahead of the other backends in its tier."
+    ),
+    "R_EXACT_COUNT_STRENGTH": (
+        "Declares measured better answers on problems of moderate size whose "
+        "hard constraints only count variables and put every variable under "
+        "an \"exactly N\" rule, and this problem is one; ranked ahead of the "
+        "other backends in its tier. Expect a longer solve, and a slice of "
+        "reads that has started cannot be stopped part-way."
     ),
     "R_PENALTY_WEAKNESS": (
         "Declares a measured lower hit rate on models whose hard constraints "
@@ -172,12 +183,16 @@ def _structure_fit(
 
     Matches the backend's declaration against the problem's shape and
     appends the reason: ``0`` when it declares strength on large dense
-    unconstrained models and the problem is one, ``2`` when it declares
-    weakness on penalty-dominated models and the problem is one, ``1``
-    otherwise. Both shapes are bqm-path shapes (``validation.estimates``),
-    so a declaration on a cqm path never matches; they are exclusive (one
-    requires no effective hard constraint, the other at least one), so a
-    backend declaring both can only match one of them. Without a size
+    unconstrained models or on exact-count models and the problem is one,
+    ``2`` when it declares weakness on penalty-dominated models and the
+    problem is one, ``1`` otherwise. All are bqm-path shapes
+    (``validation.estimates``), so a declaration on a cqm path never
+    matches. The two strengths are exclusive (large dense requires no
+    effective hard constraint, exact-count at least one), so a backend
+    declaring both matches at most one of them. An exact-count problem is
+    always penalty-dominated too: for a backend declaring that strength and
+    the weakness, the strength decides, being measured on the narrower
+    shape, and only its reason is given. Without a size
     estimate nothing matches. Like the tier reasons, the reason is appended
     whether or not the backend is usable: it describes the fit, and
     ``R_UNUSABLE`` plus ``blocking`` already say the backend cannot run.
@@ -190,6 +205,13 @@ def _structure_fit(
         lambda: is_large_dense(problem, estimated_variables, model_type),
     ):
         reasons.append("R_DENSE_STRENGTH")
+        return 0
+    if caps.strong_on_exact_counts and _once(
+        memo,
+        ("exact_count_cover", estimated_variables, model_type),
+        lambda: is_exact_count_cover(problem, estimated_variables, model_type),
+    ):
+        reasons.append("R_EXACT_COUNT_STRENGTH")
         return 0
     if caps.weak_on_penalty_dominated and _once(
         memo,
@@ -322,7 +344,8 @@ def recommend(
     DENSE_FOR_QPU nor INTEGER_QUADRATIC_BLOWUP, then capability tier
     (exhaustive that fits → local heuristic → remote with native constraints
     → other remote), then structure fit (a declared strength the problem's
-    shape matches → neutral → a declared weakness it matches, see
+    shape matches, on large dense or on exact-count models → neutral → a
+    declared weakness it matches, see
     :func:`_structure_fit`), then registry order. ``rank`` counts from 1.
     Integer variables add a reason (native or binary-encoded) but no tier
     (3b §17).

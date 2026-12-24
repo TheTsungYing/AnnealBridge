@@ -68,6 +68,7 @@ async def test_instructions_and_guide_reach_the_client():
     # How a recommendation becomes the one backend the request carries.
     assert "Choosing solver.backend" in guide
     assert "R_DENSE_STRENGTH" in guide
+    assert "R_EXACT_COUNT_STRENGTH" in guide
     # The prompts and examples the host also lists, so an agent that only
     # reads the guide still learns they exist.
     for prompt in ("pick_subset", "assign", "schedule_shifts", "schedule_jobs"):

@@ -8,7 +8,9 @@ must leave each recorded section -- compiled models and estimates, the CQM
 variable domains, fixed-sample validation, the recommendation, the
 post-processing costs and the whitelisted exact solve (infeasibility
 diagnostics included) -- *exactly* unchanged for those problems; this test
-is the proof. Each problem and each section is its own case, so a failure
+is the proof. The one intended exception is the recommendation of the
+problems in ``EXACT_COUNT_PROBLEMS``, held to the recording plus one named
+change. Each problem and each section is its own case, so a failure
 names the section that moved.
 
 The comparison goes through a ``json`` round-trip on both sides so tuples and
@@ -19,6 +21,7 @@ import json
 
 import pytest
 
+from tests.golden.exact_count_ranking import with_exact_count_ranking
 from tests.golden.record_compat_golden import (
     FORMAT_ERROR_DOCUMENTS,
     FORMAT_ERROR_DOCUMENTS_EXPECTED_TO_CHANGE,
@@ -28,6 +31,17 @@ from tests.golden.record_compat_golden import (
     SECTIONS,
     format_errors,
 )
+
+# Every variable of these is under a hard "exactly N" rule, so since 2026-12-24
+# their recommendation ranks tabu ahead of simulated_annealing. The recording
+# is unchanged; see ``tests/golden/exact_count_ranking.py``.
+EXACT_COUNT_PROBLEMS = {
+    "example_assignment",
+    "example_assignment_v1_1",
+    "example_shift_scheduling",
+    "example_tsp",
+    "example_tsp_v1_1",
+}
 
 
 @pytest.fixture(scope="module")
@@ -73,7 +87,10 @@ def test_section_is_bit_identical_to_a377f35(golden, name, section):
     # The fixed sample rows are replayed from the recording rather than drawn
     # again, so numpy's random stream is never part of the comparison.
     current = SECTIONS[section](problem, recorded["sample_rows"])
-    assert _round_trip(current) == _round_trip(recorded[section])
+    expected = recorded[section]
+    if section == "recommend" and name in EXACT_COUNT_PROBLEMS:
+        expected = with_exact_count_ranking(expected)
+    assert _round_trip(current) == _round_trip(expected)
 
 
 def test_format_error_list_matches_recording(golden):

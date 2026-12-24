@@ -17,8 +17,8 @@ For the environment variables named here, see
 | Backend | Kind | Model path | Extra needed | Credential | Best for |
 | --- | --- | --- | --- | --- | --- |
 | `exact` | local | bqm | none (core install) | none | small problems needing a proof |
-| `simulated_annealing` | local | bqm | none (core install) | none | general purpose, small or hard-constrained |
-| `tabu` | local | bqm | none (core install) | none | dense QUBOs; first choice once they are large |
+| `simulated_annealing` | local | bqm | none (core install) | none | general purpose, small or hard-constrained, except where `tabu` leads |
+| `tabu` | local | bqm | none (core install) | none | dense QUBOs once they are large; rosters, assignments and other "exactly N of these" problems up to 2,000 compiled variables |
 | `simulated_bifurcation` | local | bqm | none (core install); optional `[gpu]` | none | large dense unconstrained |
 | `dwave_qpu` | remote | bqm | `[dwave]` | D-Wave Leap, via Ocean | sparse problems small enough to embed |
 | `leap_hybrid_bqm` | remote | bqm | `[dwave]` | D-Wave Leap, via Ocean | large BQMs, when quota is available |
@@ -233,7 +233,12 @@ configured. See [CLI](cli.md#capabilities).
   sweeps on moves a tabu list rules out, the same advantage is *expected*, but
   only the SK instances above were measured. It therefore declares
   `strong_on_large_dense`, which puts it first among the local heuristics when
-  the problem is large, dense and free of effective hard constraints. It
+  the problem is large, dense and free of effective hard constraints. It also
+  declares `strong_on_exact_counts`, which puts it first on problems of up to
+  2,000 compiled variables where every variable is under a hard "exactly N"
+  rule, such as rosters and assignments: there it was measured to find clearly
+  better answers than the annealer, at the price of a longer solve
+  ([figures](#how-recommend-orders-the-local-heuristics)). It
   declares no weakness: its hit rate on the penalty-dominated knapsack was
   never recorded, so none has been observed — which is not the same as having
   been measured and found equal. On every other shape it keeps registry order,
@@ -742,16 +747,19 @@ said nothing about the problem. A `structure_fit` key now orders them, applied
 after the tier and before registry order, and driven — like everything else in
 `recommend` — by what a backend **declares**, never by its name.
 
-Two declarations exist, both `False` unless a backend opts in:
+Three declarations exist, all `False` unless a backend opts in:
 
 - `strong_on_large_dense` — the backend reaches the same energy as its peers
   in a fraction of the time on a large dense model with no effective hard
   constraint. `tabu` and `simulated_bifurcation` declare it.
+- `strong_on_exact_counts` — the backend finds better answers than its peers on
+  a problem of moderate size whose hard constraints only count variables and
+  put every variable under an "exactly N" rule. Only `tabu` declares it.
 - `weak_on_penalty_dominated` — the backend has a measured lower hit rate per
   read once hard constraints enter the model as penalty terms. Only
   `simulated_bifurcation` declares it.
 
-Both are matched **only on the bqm path**. The shapes below describe a
+All are matched **only on the bqm path**. The shapes below describe a
 compiled BQM, so a backend whose selected model type is `cqm` is never matched
 even if it declares a flag: its hard constraints stay native and never become
 penalties, and the density of a BQM says nothing about it.
@@ -776,24 +784,38 @@ already reports, so no compiling and no solving happens:
   it, so it does not count here either. An all-zero constraint is skipped for
   the same reason.
 
-The two shapes are then:
+The three shapes are then:
 
 - **Large dense** — the bqm path, at or above both thresholds, and **no**
   effective hard constraint anywhere in the document.
+- **Exact-count** — the bqm path, at most 2,000 estimated compiled variables,
+  every variable binary, at least one effective hard constraint, and both of:
+  - within each effective hard constraint all non-zero coefficients are equal,
+    after repeated variables are added up, so the rule counts its variables.
+    `x + y + z == 1`, `3x + 3y == 3` and a `cardinality_constraints` entry all
+    qualify; `x + 2y <= 2` does not;
+  - every declared variable has a non-zero coefficient in at least one
+    effective hard `==` constraint with a positive `rhs`.
 - **Penalty-dominated** — the bqm path with **at least one** effective hard
   constraint. On that path each of them becomes a penalty weighted far above
   the objective, which is exactly the regime the weakness was measured in.
   Size and density are irrelevant here.
 
 A backend then scores `0` when it declares the strength and the problem is
-large dense (reason code `R_DENSE_STRENGTH`), `2` when it declares the weakness
+large dense (reason code `R_DENSE_STRENGTH`) or exact-count
+(`R_EXACT_COUNT_STRENGTH`), `2` when it declares the weakness
 and the problem is penalty-dominated (`R_PENALTY_WEAKNESS`), and `1` otherwise;
-ties fall back to registry order. The result, for the three local heuristics:
+ties fall back to registry order. Large dense excludes the other two. An
+exact-count problem is always penalty-dominated as well; a backend that
+declared both that strength and the weakness would be ranked by the strength,
+which was measured on the narrower shape. The result, for the three local
+heuristics:
 
 | Problem | Order |
 | --- | --- |
 | Large, dense, no effective hard constraint | `tabu`, `simulated_bifurcation`, `simulated_annealing` |
-| Any effective hard constraint on the bqm path (the shipped knapsack) | `simulated_annealing`, `tabu`, `simulated_bifurcation` |
+| Exact-count, up to 2,000 compiled variables (the shipped rosters, `assignment`, `tsp`, `exam_timetabling`, `factory_scheduling`) | `tabu`, `simulated_annealing`, `simulated_bifurcation` |
+| Any other effective hard constraint on the bqm path (the shipped knapsack) | `simulated_annealing`, `tabu`, `simulated_bifurcation` |
 | Small, no effective hard constraint (neither shape) | `simulated_annealing`, `tabu`, `simulated_bifurcation` |
 
 Each of those orders is the order *within the local heuristic tier*. An
@@ -803,7 +825,7 @@ The key only reorders backends that already share a tier: `exact` and the
 remote backends are unaffected, and nothing here makes an unusable backend
 usable or changes which errors are reported.
 
-The two thresholds are calibrated on the measurements recorded in
+The two large-dense thresholds are calibrated on the measurements recorded in
 [`CHANGELOG.md`](../CHANGELOG.md) and repeated in the backend sections above —
 dense SK instances where all three reached the same energy (−9112 at 1000
 variables) but dSB took 3.9 s against `tabu`'s 11.6 s and the annealer's 33 s,
@@ -811,6 +833,50 @@ and the penalty-dominated knapsack where simulated bifurcation hits the
 optimum in 1–5 % of its reads against about 7 % for the annealer. They are
 deliberately coarse: `recommend` still performs no cost estimation, runs no
 benchmark and keeps no history, so the ordering stays deterministic and cheap.
+
+#### Where the exact-count rule comes from
+
+The rule rests on 3,123 local solves made in December 2026. On rosters the
+two heuristics met every hard rule every time; what differed was how far the
+answer was from the best one known, on average:
+
+| Compiled variables | `simulated_annealing` | `tabu` |
+| ---: | ---: | ---: |
+| 102 | 7.3% | 0.5% |
+| 960 | 12.5% | 3.1% |
+| 1,440 | 46.4% | 3.9% |
+| 1,920 | 84.3% | 5.0% |
+
+Giving the annealer more reads or sweeps, until it took about as long as
+`tabu`, hardly narrowed the gap. The rule was then checked on 20 problems made
+after it was written: it applied to 12 of them, and in their 120 solves `tabu`
+was better 114 times, equal 5 times and worse once. Broader rules were tried
+and rejected, because they also moved packing, independent-set and covering
+problems, where the annealer is the better one.
+
+The 2,000 limit is the upper edge of what was measured: `tabu` took seconds at
+1,920 compiled variables and about five minutes at 2,880, with nothing
+measured in between.
+
+The price is time. These are the longest `tabu` solves within the limit, at
+the default 100 reads:
+
+| Conditions | Longest solve |
+| --- | ---: |
+| One solve at a time, 232 solves | 27.8 s |
+| Three solves at once, other programs using over 95% of the CPU, 960 compiled variables | 134.7 s |
+| Three solves at once, other programs using over 95% of the CPU, 1,440 compiled variables | 109.5 s |
+
+The machine was in ordinary use during the first row too: other programs took
+77% of the CPU during its slowest solve, and most of its solves ran with less
+than half of that. Measured on an Intel Core i5-12500 with 32 GB of memory,
+Windows 11 and Python 3.12; another machine takes a different time, and raising
+`num_reads` raises it further, which the rule does not see. At 100 reads there
+are four shards, and with four or more workers they all start at once, so
+neither `solver.wall_clock_limit_seconds` nor cancelling shortens such a solve
+([below](#wall-clock-limits-and-cancellation)). A host that gives up on a slow
+tool call needs a longer limit; [MCP server](mcp.md#other-mcp-hosts) shows the
+setting for Codex.
 
 #### What the rule gives up
 
@@ -823,6 +889,19 @@ measured only on unconstrained SK instances, and no measurement exists for
 large models whose hard constraints compile to penalties. Rather than
 extrapolate from one shape to the other, `recommend` declines to recommend
 what it has no data for.
+
+The exact-count rule is narrow on purpose as well. These keep the order
+`simulated_annealing`, `tabu`, `simulated_bifurcation`, although `tabu` may
+give the better answer:
+
+- **Rosters written with "at least N".** `tabu` was better on the six that were
+  measured, but the same form describes covering problems, where the annealer
+  is. If the number is really fixed, write `==`.
+- **More than 2,000 compiled variables.** The gap is largest there, but `tabu`
+  needs minutes and cannot be stopped.
+- **Problems with other variables**: a variable that is in no "exactly N" rule,
+  an integer variable, or a hard rule with unequal coefficients, such as
+  working hours. None of these was measured.
 
 So the recommendation is a floor, not a ceiling. On a large dense problem that
 does have a hard constraint, an agent should say so to the user — the ranking
@@ -958,15 +1037,17 @@ system dispatches on — never the backend's name:
   (`supports_time_limit` means the backend takes a time budget that it spends,
   like the remote `time_limit_seconds`; it is unrelated to
   `supports_interrupt` below.)
-- `strong_on_large_dense` / `weak_on_penalty_dominated` — optional structural
-  preferences, both `False` by default, and **only matched on the bqm path**:
-  a backend that compiles to cqm gains nothing by declaring either, because
-  neither shape is computed for it. Declare the first only if the backend has
-  a **measured** advantage on large dense models with no effective hard
-  constraint, the second only if it has a measured disadvantage once hard
-  constraints compile to penalties. They order `recommend` inside a tier and
+- `strong_on_large_dense` / `strong_on_exact_counts` /
+  `weak_on_penalty_dominated` — optional structural preferences, all `False`
+  by default, and **only matched on the bqm path**: a backend that compiles to
+  cqm gains nothing by declaring any, because none of the shapes is computed
+  for it. Declare the first only if the backend has a **measured** advantage
+  on large dense models with no effective hard constraint, the second only if
+  it has one on problems whose every variable is under a hard "exactly N"
+  rule, the third only if it has a measured disadvantage once hard constraints
+  compile to penalties. They order `recommend` inside a tier and
   nothing else: they never change availability, limits or the compiler path,
-  and a backend that declares neither simply keeps registry order. Record the
+  and a backend that declares none simply keeps registry order. Record the
   measurement that justifies the claim, as the two heuristics that declare
   them do; see [above](#how-recommend-orders-the-local-heuristics).
 - `supports_interrupt` — whether the backend can stop part-way through a

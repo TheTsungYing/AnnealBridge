@@ -116,6 +116,7 @@ class TestExactSolverBackend:
         # claim either way -- it enumerates, so no problem shape is a
         # measured strength or weakness of its search.
         assert capabilities.strong_on_large_dense is False
+        assert capabilities.strong_on_exact_counts is False
         assert capabilities.weak_on_penalty_dominated is False
         assert capabilities.parameter_limits == []
 
@@ -213,6 +214,7 @@ class TestSimulatedAnnealingBackend:
         # other two local heuristics were measured against, so it declares
         # neither a strength nor a weakness of its own.
         assert capabilities.strong_on_large_dense is False
+        assert capabilities.strong_on_exact_counts is False
         assert capabilities.weak_on_penalty_dominated is False
         # 2026-09-09 review (F-02): the two caller-controlled sampling
         # parameters are policy-limited under their own keys and codes.
@@ -531,9 +533,11 @@ class TestTabuBackend:
         assert capabilities.supports_num_sweeps is False
         assert capabilities.requires_embedding is False
         # Structure affinity (2026-09-17): measured stronger than the
-        # annealer on large dense models, with no measured weakness on the
-        # penalty-dominated ones.
+        # annealer on large dense models and (2026-12-24) on those where
+        # every variable is under an exactly-N rule, with no measured weakness
+        # on the penalty-dominated ones.
         assert capabilities.strong_on_large_dense is True
+        assert capabilities.strong_on_exact_counts is True
         assert capabilities.weak_on_penalty_dominated is False
         # The sampler's own seed range (0 .. 2**32 - 1), wider than the
         # simulated annealer's, declared so validation refuses an
@@ -927,6 +931,7 @@ class TestSimulatedBifurcationBackend:
         # shapes -- the dense-matrix dynamics are strongest on large dense
         # models and weakest where hard constraints become penalty terms.
         assert capabilities.strong_on_large_dense is True
+        assert capabilities.strong_on_exact_counts is False
         assert capabilities.weak_on_penalty_dominated is True
         # The same range as tabu (the two backends added after the annealer
         # agree), declared so validation refuses it before anything runs.

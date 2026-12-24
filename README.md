@@ -319,8 +319,8 @@ Eight backends sit behind one protocol.
 | Backend | Kind | Path | Notes |
 | --- | --- | --- | --- |
 | `exact` | local | BQM | Enumerates every assignment; 24 compiled variables by default |
-| `simulated_annealing` | local | BQM | Heuristic; the general-purpose choice, best of the three on small or hard-constrained problems; honours `num_reads`, `num_sweeps`, `seed` |
-| `tabu` | local | BQM | Heuristic multistart tabu search, strong on dense QUBOs; the first choice once a dense problem is large; honours `num_reads`, `seed` |
+| `simulated_annealing` | local | BQM | Heuristic; the general-purpose choice, best of the three on small or hard-constrained problems, except the rosters and assignments `tabu` leads on; honours `num_reads`, `num_sweeps`, `seed` |
+| `tabu` | local | BQM | Heuristic multistart tabu search, strong on dense QUBOs; the first choice once a dense problem is large, and for rosters, assignments and similar problems of moderate size; honours `num_reads`, `seed` |
 | `simulated_bifurcation` | local | BQM | Heuristic dense-matrix dynamics (Goto et al. 2021), the choice for large dense unconstrained QUBOs, weaker on problems whose hard constraints compile to penalties; honours `num_reads`, `num_sweeps`, `seed`; optional CUDA via `[gpu]` |
 | `dwave_qpu` | remote | BQM | D-Wave quantum annealer via `EmbeddingComposite` |
 | `leap_hybrid_bqm` | remote | BQM | D-Wave Leap hybrid BQM solver |
