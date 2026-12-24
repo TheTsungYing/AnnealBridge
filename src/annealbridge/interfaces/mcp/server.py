@@ -107,12 +107,14 @@ Answering a user who knows the problem, not optimization:
   {"direction": "minimize", "linear_terms": []}; only the relative size of the weights
   then matters: 1 for an ordinary wish, more for a stressed one.
 - Do not ask the user to confirm the rules before a local solve: solve, then list the
-  rules as you understood them, for the user to correct.
+  rules as you understood them and any assumption you made, for the user to correct.
 - Show the result as a table in the user's own terms (people by shifts, machines by
   time slots), never as variable names.
-- Say for each of the user's rules whether it is kept, read from constraint_evaluations:
-  a rule written as several constraints is kept only if all of them are satisfied, and
-  one met by leaving variables out has no entry there because it always holds.
+- Say for each of the user's rules whether it is kept. Every hard rule holds in a returned
+  solution; constraint_evaluations lists the soft ones, and a wish written as several
+  constraints is kept only if all of them are satisfied.
+- Never change a returned solution by hand: to meet one more wish, change the document
+  (a weight, a rule, more reads) and solve again, so the answer is re-validated.
 - Say which method ran and whether the result is proven the best in one plain sentence:
   no backend identifiers, field names or reason codes unless the user asks.
 - Answer in the user's language.
@@ -216,6 +218,18 @@ vendor quota and need credentials, which is why they get the extra call.
 A tool takes only the arguments it declares: any other is refused with an
 error naming it, never ignored. Solver settings such as the backend are part
 of the document (solver.backend), not tool arguments.
+
+What solve_optimization returns: its detail argument is "compact" unless you
+say otherwise. Each solution then lists the variables whose value is not 0 (a
+variable not listed is 0) and, in constraint_evaluations, the soft
+constraints only: every hard constraint holds in a returned solution, so the
+satisfied ones are left out. The closest_candidate of an infeasible result is
+shortened the same way and keeps the hard constraints it breaks, and its
+hard_violation_rates list only the hard constraints some candidate broke: one
+that is not listed was broken by none. Pass detail:
+"full" to get every variable and every constraint. Either way the result
+repeats all of this for each solution, so for a large problem set
+solver.top_k low - 1 when the user needs one answer.
 
 Where the document format is written down: the problem parameter of
 solve_optimization publishes the problem JSON schema with one line per

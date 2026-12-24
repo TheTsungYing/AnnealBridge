@@ -96,6 +96,14 @@ def test_the_guide_keeps_the_rules_that_left_the_instructions():
         'any *_templates field needs "version": "1.3"',
         "A template cannot name a literal element such as x[a,0]",
         "Read the tsp_template resource before writing a first template",
+        # What a result leaves out, and how to get it or make it shorter.
+        'its detail argument is "compact" unless you say otherwise',
+        "(a variable not listed is 0)",
+        "the satisfied ones are left out",
+        "hard_violation_rates list only the hard constraints some candidate broke",
+        "one that is not listed was broken by none",
+        'Pass detail: "full" to get every variable and every constraint',
+        "for a large problem set solver.top_k low",
     ):
         assert rule in guide, rule
 

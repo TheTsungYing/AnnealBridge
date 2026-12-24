@@ -15,7 +15,10 @@ pytestmark = pytest.mark.anyio
 
 async def solve(problem: dict) -> dict:
     async with Client(mcp) as client:
-        result = await client.call_tool("solve_optimization", {"problem": problem})
+        # In full, so that two runs are compared on everything they returned.
+        result = await client.call_tool(
+            "solve_optimization", {"problem": problem, "detail": "full"}
+        )
         assert result.is_error is False
         return result.structured_content
 

@@ -7,7 +7,8 @@ pure improvement:
 
 * the model an AI writes against does not move: the ``input_schema``
   ``solve_optimization`` publishes is, structurally, what the bare
-  ``problem: OptimizationProblem`` annotation publishes — every type, enum,
+  ``problem: OptimizationProblem`` annotation (beside the optional
+  ``detail``) publishes — every type, enum,
   bound, default, ``required`` and ``additionalProperties: false`` — and
   differs only in presentation (``tool_surface``): a description is cut to
   its first sentence and a property's generated ``title`` is dropped.
@@ -16,11 +17,13 @@ pure improvement:
 * a schema-error result has exactly the fields, and the same non-error
   values, as the service's own result for a semantic error — whatever the
   host was shown, the server validates the whole document itself;
-* a valid document is answered exactly as before.
+* a valid document is answered with the service's own result; a solve asked
+  for in full adds one field to it, ``detail``.
 """
 
 import copy
 import json
+from typing import Literal
 
 import pytest
 from mcp import Client
@@ -59,18 +62,21 @@ def _schema_error_document() -> dict:
 
 
 def _bare_annotation_schema(tool_name: str) -> dict:
-    """The input schema the SDK derives from ``problem: OptimizationProblem``."""
+    """The input schema the SDK derives from ``problem: OptimizationProblem``
+    and the plain form of the solve tool's other argument."""
 
-    async def reference(problem: OptimizationProblem):  # pragma: no cover
+    async def reference(  # pragma: no cover
+        problem: OptimizationProblem, detail: Literal["compact", "full"] = "compact"
+    ):
         raise NotImplementedError
 
     reference.__name__ = tool_name
     return func_metadata(reference).arg_model.model_json_schema(by_alias=True)
 
 
-async def _call(tool: str, problem: object) -> dict:
+async def _call(tool: str, problem: object, **arguments: str) -> dict:
     async with Client(mcp) as client:
-        result = await client.call_tool(tool, {"problem": problem})
+        result = await client.call_tool(tool, {"problem": problem, **arguments})
     assert result.is_error is False, result.content
     return result.structured_content
 
@@ -228,16 +234,19 @@ async def test_schema_error_has_the_shape_of_a_semantic_error(tool):
 
 @pytest.mark.parametrize("tool", PROBLEM_TOOLS)
 async def test_a_valid_document_is_answered_as_before(tool):
-    """The tool's answer equals the service's for the parsed model."""
+    """The tool's answer equals the service's for the parsed model; a solve
+    asked for in full differs by its ``detail`` field and nothing else."""
     service = build_state_from_policy(ExecutionPolicy()).service
     problem = OptimizationProblem.model_validate(_knapsack())
-    got = await _call(tool, _knapsack())
+    rest = {"detail": "full"} if tool == "solve_optimization" else {}
+    got = await _call(tool, _knapsack(), **rest)
 
     if tool == "validate_optimization_problem":
         assert got == service.validate(problem).model_dump(mode="json")
     elif tool == "recommend_backend":
         assert got == service.recommend(problem).model_dump(mode="json")
     else:
+        assert got.pop("detail") == "full"
         expected = service.solve(problem).model_dump(mode="json")
         for result in (got, expected):
             # Wall-clock readings differ on every run; nothing else may.

@@ -405,8 +405,10 @@ JOINTLY_INFEASIBLE_PROBLEM = {
 
 async def test_infeasible_result_carries_structured_diagnostics():
     async with Client(mcp) as client:
+        # The closest candidate in full: the constraint it keeps is checked too.
         result = await client.call_tool(
-            "solve_optimization", {"problem": JOINTLY_INFEASIBLE_PROBLEM}
+            "solve_optimization",
+            {"problem": JOINTLY_INFEASIBLE_PROBLEM, "detail": "full"},
         )
         # Infeasible is an answer, not a transport failure.
         assert result.is_error is False

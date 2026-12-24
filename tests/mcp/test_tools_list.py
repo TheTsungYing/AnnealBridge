@@ -154,8 +154,9 @@ async def test_solve_docstring_points_at_recommend_backend():
 # session, so this is a cost every conversation pays. Measured at 66,569
 # characters when the budget was set, after the long modeling guidance moved
 # from the instructions to a resource (0.7.0 published 74,747, and 0.5.0
-# 168,000, the problem schema three times over); the ceiling leaves room for
-# a few new fields, not for a second copy of the schema or of the guide.
+# 168,000, the problem schema three times over), and at 67,962 with the
+# detail argument; the ceiling leaves room for a new field or two, not for a
+# second copy of the schema or of the guide.
 CONTEXT_BUDGET_CHARS = 68_500
 # validate / recommend point at the problem schema instead of repeating it.
 POINTER_SCHEMA_BUDGET_CHARS = 1_000

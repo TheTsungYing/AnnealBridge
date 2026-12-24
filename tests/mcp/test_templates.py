@@ -35,7 +35,10 @@ async def _call(tool: str, arguments: dict) -> dict:
 
 
 async def test_the_template_tsp_solves_to_its_optimum_with_generated_names():
-    content = await _call("solve_optimization", {"problem": _tsp_template()})
+    # The generated names are checked one by one, unchosen variables included.
+    content = await _call(
+        "solve_optimization", {"problem": _tsp_template(), "detail": "full"}
+    )
 
     assert content["status"] == "success"
     assert content["backend"] == "exact"

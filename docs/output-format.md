@@ -6,7 +6,11 @@ This page is the field-by-field reference for everything AnnealBridge returns:
 the `SolveResult` of a solve, the `ProblemValidationResult` of a dry-run
 validation, the `BackendRecommendationResult` of a ranking, and the
 `OptimizationCapabilities` document. The same models back the CLI's `--json`
-output and the MCP tool results, so an agent and a human see identical data.
+output and the MCP tool results. One of them is shortened on the way to an
+agent: the MCP tool `solve_optimization` returns a
+[compact view](#the-compact-view-over-mcp) of the `SolveResult` unless it is
+asked for the full one. This page describes the full result, which is what the
+Python API and the CLI always return.
 
 Two guarantees run through all of it:
 
@@ -44,6 +48,36 @@ The outcome of `solve_optimization` / `annealbridge solve`.
 | `message` | string \| null | Human-readable one-line summary of the result. On `success`: which backend produced it, whether optimality is proven, the rank-1 objective with its direction (and its soft violation when non-zero), how many distinct candidates the attempt saw, how many were feasible and how many are returned, the attempt number when a retry produced it, and — with post-processing on — how many feasible assignments it added and, when rank 1 is one of them, its `source`; when the wall-clock limit cut the search short, a closing sentence says so. On `infeasible`: why nothing feasible was found — including, when the wall-clock limit cut the search short, that nothing was found before it ran out. On a failure: the first error's message. Deterministic — it never contains timings. `null` when there is nothing to add. |
 | `elapsed_ms` | number \| null | Wall-clock milliseconds measured by the service from entering `solve` to returning, template expansion, problem validation and any wait for a concurrency slot included. Present whatever the `status`. Unrelated to `metadata.timing_us`, which is what a vendor reports about its own side. |
 | `annealbridge_version` | string \| null | The installed package version that produced the result (`"unknown"` outside an installed distribution). |
+
+### The compact view over MCP
+
+The MCP tool `solve_optimization` takes an optional argument `detail`. With
+`"compact"`, its default, three lists are shortened. The first two are those of
+every [Solution](#solution) and of the
+[ClosestCandidate](#closestcandidate), the third belongs to the
+[InfeasibilityDiagnostics](#infeasibilitydiagnostics):
+
+- `constraint_evaluations` keeps only the soft constraints and any hard
+  constraint with `satisfied: false`. Every hard constraint holds in a
+  returned solution, so there the hard ones are all left out.
+- `variables` keeps only the variables whose value is not `0`. A variable that
+  is not listed is `0`.
+- `hard_violation_rates` keeps only the entries whose `violated_candidates` is
+  greater than `0`. A hard constraint that is not listed was broken by none of
+  the candidates.
+
+Every other field, and the order of what is kept, is as described on this
+page. `"full"` returns all three whole. Either way the MCP result has one
+field more than the `SolveResult` here:
+
+| Field | Type | Meaning |
+| --- | --- | --- |
+| `detail` | `"compact"` \| `"full"` | The view this result holds, whatever the `status`. |
+
+The Python API and the CLI are not affected: they have no such setting, always
+return the full lists and do not have the field. Why the default is compact,
+and how much it saves, is in
+[MCP server](mcp.md#compact-and-full-results).
 
 ### SolveStatus
 

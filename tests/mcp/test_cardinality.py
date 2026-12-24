@@ -78,16 +78,17 @@ PROBLEM: dict = {
 }
 
 
-async def _call(tool: str, problem: dict) -> dict:
+async def _call(tool: str, problem: dict, **arguments: str) -> dict:
     async with Client(mcp) as client:
-        result = await client.call_tool(tool, {"problem": problem})
+        result = await client.call_tool(tool, {"problem": problem, **arguments})
     # A structured result, never an SDK tool error.
     assert result.is_error is False, result.content
     return result.structured_content
 
 
 async def test_a_version_1_2_cardinality_problem_solves():
-    content = await _call("solve_optimization", PROBLEM)
+    # Every constraint is checked below, the satisfied hard ones included.
+    content = await _call("solve_optimization", PROBLEM, detail="full")
 
     assert content["status"] == "success"
     assert content["optimality_proven"] is True

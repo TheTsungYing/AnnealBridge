@@ -165,11 +165,11 @@ async def test_asking_for_progress_does_not_change_the_result():
     async with Client(mcp) as client:
         watched = await client.call_tool(
             "solve_optimization",
-            {"problem": TINY_PROBLEM},
+            {"problem": TINY_PROBLEM, "detail": "full"},
             progress_callback=callback,
         )
         unwatched = await client.call_tool(
-            "solve_optimization", {"problem": TINY_PROBLEM}
+            "solve_optimization", {"problem": TINY_PROBLEM, "detail": "full"}
         )
 
     assert watched.is_error is False
@@ -258,4 +258,4 @@ async def test_the_context_parameter_stays_out_of_the_input_schema():
     schema = solve.input_schema
     # ``ctx`` is injected by the server, so a client must not be asked for it.
     assert schema["required"] == ["problem"]
-    assert list(schema["properties"]) == ["problem"]
+    assert list(schema["properties"]) == ["problem", "detail"]

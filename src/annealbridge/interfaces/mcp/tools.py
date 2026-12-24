@@ -2,7 +2,9 @@
 
 Each tool is a thin adapter: fetch the wired-up state, call into the core, and
 return the core's Pydantic model so the SDK derives the structured output from
-the return type annotation. No optimization logic here.
+the return type annotation. ``solve_optimization`` returns the core's result
+through ``result_view``, which by default leaves out the entries that carry no
+information. No optimization logic here.
 
 Every core call that does real work (validate, recommend, solve) runs in a
 worker thread through ``anyio.to_thread.run_sync`` (2026-09-09 review F-15):
@@ -25,6 +27,7 @@ so nothing keeps computing for a request nobody is waiting on.
 import functools
 import logging
 import time
+from collections.abc import Callable
 from typing import Annotated, Any
 
 import anyio
@@ -34,8 +37,11 @@ from pydantic import Field, WithJsonSchema, WrapValidator
 
 from annealbridge.interfaces.mcp.models import (
     OptimizationCapabilities,
+    ResultDetail,
+    ToolSolveResult,
     build_capabilities,
 )
+from annealbridge.interfaces.mcp.result_view import view_result
 from annealbridge.interfaces.mcp.server import (
     ANSWER_RULES,
     INFEASIBLE_ANSWER_RULE,
@@ -48,7 +54,7 @@ from annealbridge.interfaces.problem_input import (
     invalid_validation_result,
     parse_problem,
 )
-from annealbridge.models import OptimizationProblem, SolveError, SolveResult
+from annealbridge.models import OptimizationProblem, SolveError
 from annealbridge.orchestration import (
     CancelToken,
     ProgressCallback,
@@ -100,6 +106,23 @@ ProblemDocumentArgument = Annotated[
                 "has every field's full description."
             ),
         }
+    ),
+]
+
+# The one tool argument that is about the answer, not the problem. A value
+# other than the two is refused by the SDK's argument validation, which names
+# both; it is never read as the default.
+DetailArgument = Annotated[
+    ResultDetail,
+    Field(
+        description=(
+            'How much of each solution to return. "compact", the default, '
+            "leaves out the satisfied hard constraints, since every hard "
+            "constraint holds in a returned solution, and the variables whose "
+            "value is 0; an infeasible result is shortened the same way. "
+            '"full" lists every constraint and every variable, '
+            "which on a large problem can be too long for a host to show."
+        )
     ),
 ]
 
@@ -344,18 +367,17 @@ score and linear rules, even when the user never says "optimization".
 Call this only after translating the user's request into a problem
 document: explicit binary or bounded-integer variables, an objective
 (linear/quadratic, minimize or maximize), and hard or soft linear or
-cardinality constraints. Do not pass natural-language requirements. Before
-a first document read the annealbridge://guide resource: the modeling rules,
-templates for a large regular problem and a complete example.
-annealbridge://schema has every field's full description.
+cardinality constraints. Before a first document read the
+annealbridge://guide resource: the modeling rules, templates for a large
+regular problem and a complete example. annealbridge://schema has every
+field's full description.
 
 What no error message will tell you: soft constraint weights are in
-objective units. Leave solver.penalty_multiplier at its default; hard
-constraint penalties are managed by the server. Leave solver.postprocess at
-its default, "auto": on a backend that is not exhaustive it repairs and
-improves the samples of a problem with a hard constraint. Write order and
-timing as at-most-one constraints over start slots, never as a comparison
-of weighted sums of start times.
+objective units. Leave solver.penalty_multiplier at its default. Leave
+solver.postprocess at its default, "auto": on a backend that is not
+exhaustive it repairs and improves the samples of a problem with a hard
+constraint. Write order and timing as at-most-one constraints over start
+slots, never as a comparison of weighted sums of start times.
 
 On a local backend call this directly: an invalid document comes back as
 status invalid_problem with every error at once and a recommended_action.
@@ -364,9 +386,10 @@ for a large problem. When the user named no backend, call recommend_backend
 and write its first usable entry into problem.solver.backend; ask the user
 first when that is a remote one.
 
-Returns ranked feasible solutions with per-constraint evaluations, or a
-structured error with a recommended_action. Read the result's warnings
-before trusting a weaker answer than expected.
+Returns ranked feasible solutions, each with its nonzero variables and soft
+constraint results (detail "full" lists everything), or a structured error
+with a recommended_action. Read the result's warnings before trusting a
+weaker answer than expected.
 
 """
     + INFEASIBLE_ANSWER_RULE
@@ -377,8 +400,8 @@ before trusting a weaker answer than expected.
 
 @mcp.tool(description=SOLVE_DESCRIPTION)
 async def solve_optimization(
-    problem: ProblemArgument, ctx: Context
-) -> SolveResult:
+    problem: ProblemArgument, ctx: Context, detail: DetailArgument = "compact"
+) -> ToolSolveResult:
     """Validate, compile, solve, re-validate and rank one problem.
 
     The host is shown ``SOLVE_DESCRIPTION``, not this docstring.
@@ -391,24 +414,26 @@ async def solve_optimization(
     # of ``_run_cancellable``, before any solve has started.
     parsed = await anyio.to_thread.run_sync(_parse, "solve_optimization", problem)
     if not isinstance(parsed, OptimizationProblem):
-        return invalid_solve_result(parsed, started)
+        return view_result(invalid_solve_result(parsed, started), detail)
     state = get_state()
     cancel = CancelToken()
     # One progress notification as each stage of each attempt starts
     # ("attempt 2 of 3: solving on simulated_annealing"), for hosts that
     # asked for progress; see ``_progress_reporter``.
-    solve = functools.partial(
-        state.service.solve,
-        parsed,
-        on_progress=_progress_reporter(ctx, cancel),
-        cancel=cancel,
-    )
+    on_progress = _progress_reporter(ctx, cancel)
+
+    def solve() -> ToolSolveResult:
+        # The view is taken here too, off the event loop: it walks every
+        # evaluation of every solution.
+        result = state.service.solve(parsed, on_progress=on_progress, cancel=cancel)
+        return view_result(result, detail)
+
     return await _run_cancellable(solve, cancel)
 
 
 async def _run_cancellable(
-    solve: functools.partial[SolveResult], cancel: CancelToken
-) -> SolveResult:
+    solve: Callable[[], ToolSolveResult], cancel: CancelToken
+) -> ToolSolveResult:
     """Run ``solve`` on a worker thread; a cancelled request stops it.
 
     The SDK cancels the handler's scope when the client cancels the request
@@ -438,7 +463,7 @@ async def _run_cancellable(
         finally:
             cancel.cancel()
 
-    outcome: SolveResult | BaseException
+    outcome: ToolSolveResult | BaseException
     async with anyio.create_task_group() as group:
         group.start_soon(watch)
         try:

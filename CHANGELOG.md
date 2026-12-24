@@ -9,11 +9,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Upgrade notes
 
-The tools, their arguments and their results, the problem schema, the error
-codes, the CLI and the settings are unchanged.
+The problem schema, the error codes, the Python API, the CLI and the settings
+are unchanged. So are the MCP tools other than `solve_optimization`.
 
+- **`solve_optimization` over MCP returns less by default.** In every returned
+  solution and in `infeasibility.closest_candidate`, `constraint_evaluations`
+  no longer lists the hard constraints that are satisfied and `variables` no
+  longer lists the variables whose value is 0. In an `infeasible` result,
+  `hard_violation_rates` no longer lists the hard constraints no candidate
+  broke. A client that reads any of them has to treat a missing variable as 0
+  and a missing rate as 0, or pass the new argument `detail: "full"`, which
+  returns all three lists as before.
+- **The result of `solve_optimization` has one more field**, `detail`, naming
+  the view it holds (`"compact"` or `"full"`). A client that compares the
+  result or its schema field by field has to allow for it.
 - **The MCP server instructions are a different, much shorter text.** They go
-  from 11,833 to 3,566 characters, and the longer guidance is now the resource
+  from 11,833 to 3,741 characters, and the longer guidance is now the resource
   `annealbridge://guide`. A client or test that looks for a phrase in the
   instructions, such as "When to call each tool", finds it in the guide.
 - **One more MCP resource.** Resources go from ten to eleven, and the new one
@@ -22,6 +33,9 @@ codes, the CLI and the settings are unchanged.
 
 ### Added
 
+- Optional argument `detail` of the MCP tool `solve_optimization`:
+  `"compact"`, the default, or `"full"` for every constraint, every variable
+  and every violation rate. Any other value is refused.
 - MCP resource `annealbridge://guide`, the modeling guide: when to call each
   tool, how to choose a backend, how to read an `infeasible` result, the rules
   a first document most often breaks, templates, and a complete minimal
@@ -32,6 +46,20 @@ codes, the CLI and the settings are unchanged.
 
 ### Changed
 
+- **MCP solve results are short enough to reach the model.** A roster for
+  twelve people and fourteen days came back as 80,000 to 128,000 characters of
+  text per solution, depending on the MCP SDK version, nearly all of it
+  satisfied hard constraints and variables that are 0; Claude Code saves a
+  result that long to a file, and an agent that could not read it rewrote two
+  hard rules as score terms to get a shorter one. The default view leaves
+  those entries out, which brings that solution to 7,000 characters or less.
+  It also leaves the violation rates that are 0 out of an `infeasible` result,
+  which for the same roster goes from over 120,000 characters to between
+  17,000 and 27,000. Every candidate is still validated against every constraint.
+- The rules for answering a user tell the agent never to change a returned
+  solution by hand but to change the document and solve again, to name the
+  assumptions it made, and to read only the soft rules from
+  `constraint_evaluations`, since every hard rule holds in a returned solution.
 - **The MCP server instructions fit into what hosts pass on.** Claude Code
   keeps the first 4,096 characters of a server's instructions, and in 0.7.0 the
   rules for answering a user came after that, so an agent there never saw them

@@ -753,7 +753,11 @@ So the CLI and an agent always see the same answer for the same problem and
 the same environment. That makes the CLI the natural way to debug what an
 agent is getting: run `annealbridge validate --json` or
 `annealbridge solve --json` on the exact problem document the agent sent, and
-the result is byte-comparable with the tool's structured output. The
+the result is comparable field by field with the tool's structured output.
+One difference is in the report, not the answer: `solve_optimization` returns
+a compact view with an extra `detail` field, so call it with `detail: "full"`
+for the lists `solve --json` prints (see
+[Compact and full results](mcp.md#compact-and-full-results)). The
 architecture that guarantees this is described in
 [Architecture](architecture.md).
 

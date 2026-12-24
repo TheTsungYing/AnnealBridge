@@ -71,13 +71,17 @@ ANSWER_RULE_PHRASES = (
     '"ideally" or "if possible" is a soft one with a weight',
     "Ask only when you cannot tell which is meant",
     "Do not ask the user to confirm the rules before a local solve",
-    "list the rules as you understood them",
+    "list the rules as you understood them and any assumption you made, for the "
+    "user to correct",
     "Show the result as a table in the user's own terms",
     "never as variable names",
-    "Say for each of the user's rules whether it is kept, read from "
-    "constraint_evaluations",
-    "kept only if all of them are satisfied",
-    "one met by leaving variables out has no entry there because it always holds",
+    "Say for each of the user's rules whether it is kept",
+    "Every hard rule holds in a returned solution",
+    "constraint_evaluations lists the soft ones",
+    "a wish written as several constraints is kept only if all of them are satisfied",
+    "Never change a returned solution by hand",
+    "to meet one more wish, change the document (a weight, a rule, more reads) and "
+    "solve again, so the answer is re-validated",
     "name in the user's words the rule that infeasibility shows was broken "
     "most often - a lead, not a proven cause",
     "offer concrete ways out",
@@ -259,7 +263,10 @@ async def test_the_schedule_jobs_example_solves_through_the_tool():
     async with Client(mcp) as client:
         prompt = await client.get_prompt("schedule_jobs")
         document = _example_json(prompt.messages[0].content.text)
-        call = await client.call_tool("solve_optimization", {"problem": document})
+        # In full: the document has hard rules only, and each is checked below.
+        call = await client.call_tool(
+            "solve_optimization", {"problem": document, "detail": "full"}
+        )
 
     assert not call.is_error
     result = call.structured_content
@@ -275,6 +282,9 @@ async def test_the_schedule_jobs_example_solves_through_the_tool():
         "chair_cut_1",
         "chair_paint_3",
     }
+    assert len(best["constraint_evaluations"]) == len(
+        document["cardinality_constraints"]
+    )
     assert all(entry["satisfied"] for entry in best["constraint_evaluations"])
 
 
@@ -355,14 +365,19 @@ async def test_equal_violation_rates_leave_the_closest_candidate_to_explain():
         "cardinality_constraints": rules,
         "solver": {"backend": "exact"},
     }
+    # In full: a constraint no candidate broke would break the tie, and the
+    # compact view leaves its rate out.
     async with Client(mcp) as client:
-        call = await client.call_tool("solve_optimization", {"problem": document})
+        call = await client.call_tool(
+            "solve_optimization", {"problem": document, "detail": "full"}
+        )
 
     result = call.structured_content
     assert result["status"] == "infeasible"
     assert result["infeasibility_proven"] is True
     diagnostics = result["infeasibility"]
     rates = {entry["violated_fraction"] for entry in diagnostics["hard_violation_rates"]}
+    assert len(diagnostics["hard_violation_rates"]) == len(rules)
     assert len(rates) == 1
     broken = [
         entry["constraint_id"]

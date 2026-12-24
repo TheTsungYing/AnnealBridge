@@ -9,8 +9,9 @@ the MCP Inspector, and when an agent should call each tool.
 
 The server is a thin adapter. Each tool fetches the wired-up service, calls
 into the core, and returns the core's model — the same code path the
-[CLI](cli.md) uses, so an agent and the command line always see the same
-answer.
+[CLI](cli.md) uses, so an agent and the command line always get the same
+answer. `solve_optimization` reports it in a shorter form unless asked for
+all of it (see [Compact and full results](#compact-and-full-results)).
 
 ## Installation
 
@@ -193,7 +194,7 @@ stored credential.
 | `get_optimization_capabilities` | `include_schema` (optional, default `false`) | `OptimizationCapabilities` |
 | `validate_optimization_problem` | `problem` | `ProblemValidationResult` |
 | `recommend_backend` | `problem` | `BackendRecommendationResult` |
-| `solve_optimization` | `problem` | `SolveResult` |
+| `solve_optimization` | `problem`, `detail` (optional, default `"compact"`) | `SolveResult` plus `detail` |
 
 `problem` is an `OptimizationProblem` document — see
 [Problem format](problem-format.md). Every tool returns a structured result
@@ -257,13 +258,17 @@ which is meant. Rules with nothing to score are written with
 `"linear_terms": []` in the `objective`; only the relative size of the weights
 then matters, so an ordinary wish gets 1 and one the user stresses gets more.
 The agent does not ask the user to confirm the rules before a local solve,
-which is free: it solves, then lists the rules as it understood them, for the
-user to correct. The result is a table in the user's own terms (people by
-shifts, machines by time slots) instead of variable names, followed by whether
-each of the user's rules is kept, read from `constraint_evaluations` — a rule
-written as several constraints is kept only if all of them are satisfied, and
-one met by leaving variables out, such as a start past the deadline, has no
-entry because it always holds. Which method ran and whether the result is
+which is free: it solves, then lists the rules as it understood them and any
+assumption it made, for the user to correct. The result is a table in the
+user's own terms (people by shifts, machines by time slots) instead of
+variable names, followed by whether each of the user's rules is kept. Every
+hard rule holds in a returned solution; the soft ones are read from
+`constraint_evaluations`, where a wish written as several constraints is kept
+only if all of them are satisfied. The agent never changes a returned solution
+by hand: a roster with two shifts swapped to grant one more wish is one the
+server has not checked. To meet the wish it changes the document — a weight, a
+rule, more reads — and solves again, so that what the user gets has been
+re-validated. Which method ran and whether the result is
 proven the best take one plain sentence, without backend identifiers, field
 names or reason codes unless the user asks. All of it is in the user's
 language.
@@ -332,6 +337,9 @@ instructions too long to arrive:
 - [templates](problem-format.md#templates-version-13) — index sets,
   parameters, variable families and template lists that the server expands,
   for a problem whose rules repeat over sets;
+- what a result leaves out by default and how to ask for all of it (see
+  [Compact and full results](#compact-and-full-results)), and the advice to
+  keep `solver.top_k` small for a large problem;
 - one complete minimal problem, so an agent learns the document shape before
   its first call rather than from its first error.
 
@@ -356,7 +364,8 @@ plain object that points at the schema (see [Context cost](#context-cost)),
 so a document given to them always reaches the server, which answers with
 the structured errors above. Three kinds of call are still tool errors
 rather than structured results: a call with no `problem` argument at all and
-an argument whose type cannot be converted, both refused by the MCP SDK, and
+an argument other than `problem` with a type or a value the tool cannot take,
+both refused by the MCP SDK, and
 a call carrying an argument the tool does not declare, refused by the server
 (see [Tool arguments](#tool-arguments)). See
 [Schema errors](errors.md#schema-errors) and
@@ -373,7 +382,7 @@ document named and return `success`, while the agent believed it had chosen
 tools, with a tool error (`isError: true`):
 
 ```text
-Error executing tool solve_optimization: unknown argument "backend"; solve_optimization takes only: problem. An argument a tool does not declare is refused, never ignored. Solver settings are part of the problem document, not tool arguments: write problem.solver.backend.
+Error executing tool solve_optimization: unknown argument "backend"; solve_optimization takes only: detail, problem. An argument a tool does not declare is refused, never ignored. Solver settings are part of the problem document, not tool arguments: write problem.solver.backend.
 ```
 
 The message names every undeclared argument and the arguments the tool does
@@ -398,11 +407,18 @@ the caller sent:
   `"true"`, `"yes"`, `"no"` or `1`. A value that cannot be read as either,
   such as `"maybe"`, is refused by the MCP SDK as a tool error.
 
+`detail`, the optional argument of `solve_optimization`, takes exactly
+`"compact"` (the default) or `"full"`. Any other value, `null` included, is
+refused by the MCP SDK as a tool error that names both (`Input should be
+'compact' or 'full'`), and nothing is solved: a misspelt value is never read as
+the default. It is an argument of the call, not a field of the document,
+because it changes what is reported and not what is solved.
+
 A call is therefore a tool error, rather than a structured result, in exactly
 three cases: it carries no `problem` argument where one is required (refused
-by the MCP SDK), an argument has a type that cannot be converted (refused by
-the MCP SDK), or it carries an argument the tool does not declare (refused by
-the server). Each is logged at `INFO`, which `--log-level info` shows (see
+by the MCP SDK), an argument has a type or a value the tool cannot take
+(refused by the MCP SDK), or it carries an argument the tool does not declare
+(refused by the server). Each is logged at `INFO`, which `--log-level info` shows (see
 [Installation](#installation)).
 
 ### Context cost
@@ -419,14 +435,14 @@ measurement of what any particular host puts in the model's context.
 
 | | 0.5.0 | 0.6.0 | 0.7.0 | Unreleased |
 | --- | ---: | ---: | ---: | ---: |
-| `tools/list` | 159,666 | 62,794 | 62,914 | 63,003 |
-| Instructions | 8,315 | 9,692 | 11,833 | 3,566 |
-| **Total** | **167,981** | **72,486** | **74,747** | **66,569** |
+| `tools/list` | 159,666 | 62,794 | 62,914 | 64,221 |
+| Instructions | 8,315 | 9,692 | 11,833 | 3,741 |
+| **Total** | **167,981** | **72,486** | **74,747** | **67,962** |
 
 In 0.5.0 the full problem schema, about 36,200 characters, appeared once in
 each of the three tools that take a `problem`. The instructions grew in 0.7.0
 mainly by the rules for answering a user who does not know optimization and
-for order and timing; since then the longer guidance, 10,571 characters, is the
+for order and timing; since then the longer guidance, 11,344 characters, is the
 `annealbridge://guide` resource, which costs nothing until an agent reads it.
 The tools measure:
 
@@ -435,10 +451,10 @@ The tools measure:
 | `get_optimization_capabilities` | 6,176 | 6,197 |
 | `validate_optimization_problem` | 4,796 | 4,796 |
 | `recommend_backend` | 5,811 | 5,811 |
-| `solve_optimization` | 46,131 | 46,199 |
+| `solve_optimization` | 46,131 | 47,417 |
 
-In `solve_optimization` the input schema takes about 25,700 characters and the
-output schema about 16,500.
+In `solve_optimization` the input schema takes about 26,200 characters and the
+output schema about 17,100.
 
 At a rough four characters per token, the current total is in the order of
 17,000 tokens, against about 19,000 in 0.7.0 and 42,000 in 0.5.0; that is an
@@ -459,7 +475,7 @@ The reduction from 0.5.0 to 0.6.0 comes from three changes, all at the
   enums, bounds, defaults, `required` and `additionalProperties` are copied
   as they are, so the published schemas describe exactly the same documents
   and results as before. The descriptions of a tool's own parameters
-  (`problem`, `include_schema`) are kept whole.
+  (`problem`, `include_schema`, `detail`) are kept whole.
 - **Shorter tool descriptions.** The docstring indentation is removed, and
   paragraphs that repeated the server instructions are gone.
 
@@ -658,12 +674,15 @@ measurements the thresholds come from.
 
 Validates, compiles, solves, re-validates and ranks.
 
-- **Input:** `problem`. This is the one tool whose published input schema is
-  the full problem schema, with each field's description cut to its first
-  sentence (see [Context cost](#context-cost)).
-- **Returns:** `SolveResult` — ranked feasible solutions with per-constraint
-  evaluations and objective values, or a structured error with a
-  `recommended_action`. Domain failures are results, not exceptions:
+- **Input:** `problem`, and optionally `detail`. This is the one tool whose
+  published input schema is the full problem schema, with each field's
+  description cut to its first sentence (see [Context cost](#context-cost)).
+- **Returns:** `SolveResult` plus the field `detail` — ranked feasible
+  solutions with their objective values, chosen variables and soft constraint
+  results, or a structured error with a `recommended_action`. What the default
+  leaves out is described in
+  [Compact and full results](#compact-and-full-results) below. Domain
+  failures are results, not exceptions:
   `status` is one of `success`, `infeasible`, `invalid_problem`,
   `resource_limit_exceeded`, `backend_unavailable`, `configuration_error` or
   `solver_error`.
@@ -697,7 +716,8 @@ Things worth knowing before calling it:
   `rhs`), which needs `"version": "1.2"` or later; a hard at-most-one there
   compiles on a bqm backend without a slack variable. Each comes back in
   `constraint_evaluations` under its own `id`, after the linear constraints,
-  with `actual_value` the number of its variables chosen.
+  with `actual_value` the number of its variables chosen — a hard one only
+  with `detail: "full"`.
 - A problem whose variables and rules repeat over sets can be written with
   [templates](problem-format.md#templates-version-13) (`"version": "1.3"`):
   `index_sets`, `parameters`, `variable_families` and the template lists,
@@ -760,6 +780,53 @@ Things worth knowing before calling it:
   result carries none. Read them before trusting an answer that looks weaker
   than expected — a wide integer range on a heuristic backend, for example,
   can return a slightly sub-optimal value with `status: success`.
+
+#### Compact and full results
+
+A core `SolveResult` lists every constraint and every variable of every
+returned solution. For a roster of twelve people over fourteen days that is
+387 constraints and 336 variables per solution, nearly all of them saying that
+a hard constraint holds or that a variable is 0, and a host that finds a
+result too long does not show it to the model: Claude Code saves a text result
+over 50,000 characters to a file and passes on only the beginning.
+`solve_optimization` therefore returns a compact view unless asked otherwise:
+
+| `detail` | `constraint_evaluations` | `variables` | `infeasibility.hard_violation_rates` |
+| --- | --- | --- | --- |
+| `"compact"` (default) | the soft constraints, and any hard constraint that is not satisfied | only those whose value is not 0; one that is not listed is 0 | only the hard constraints at least one candidate broke; one that is not listed was broken by none |
+| `"full"` | every constraint | every variable | every hard constraint |
+
+The first two apply to every returned solution and to
+`infeasibility.closest_candidate`. A returned solution satisfies every hard
+constraint (`hard_constraints_satisfied` is always `true`), so for it the list
+is the soft constraints only; the closest candidate keeps the hard constraints
+it breaks. Order is unchanged, and so is every other field: `attempts`,
+`warnings`, `errors`, `metadata` and the scores are the same in both. Nothing
+about the solve changes either — every candidate is re-validated against every
+constraint and ranked the same way, and `detail` only chooses what is
+reported.
+
+The result carries one field the Python API and the CLI do not have,
+`detail`, naming the view it holds, whatever the `status`. With `"full"` the
+rest is the core's `SolveResult`, field by field.
+
+Characters of the text form of a result; they vary by a few with the timings in
+it. The structured content is the same data. How the text is written depends
+on the installed MCP SDK: `mcp` up to 2.2 indents it, 2.4 does not.
+
+| Problem | Solutions | `"compact"`, 2.1.1 | `"compact"`, 2.4.0 | `"full"`, 2.1.1 | `"full"`, 2.4.0 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `shift_scheduling_week` | 5 | 12,226 | 8,031 | 177,906 | 111,852 |
+| 12 people, 14 days | 1 | 6,970 | 4,682 | 128,447 | 80,522 |
+| 12 people, 14 days | 5 | 28,073 | 18,008 | 635,464 | 397,210 |
+| 12 people, 14 days, `infeasible` | 0 | 26,253 | 16,971 | 191,200 | 122,324 |
+
+The size still grows with the number of solutions, and the server never drops
+one to make a result shorter: for a large problem set `solver.top_k` low.
+An `infeasible` result grows with the number of hard constraints the candidates
+broke, so one where several hundred were broken can still be longer than a
+host shows; so can a result with many soft constraints, which are always
+listed.
 
 #### Cancellation
 

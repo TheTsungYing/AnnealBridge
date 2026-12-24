@@ -36,6 +36,15 @@ def _problem() -> dict:
     return json.loads(json.dumps(server.EXAMPLE_PROBLEM))
 
 
+# The arguments each tool names when it refuses another.
+DECLARED = {
+    "get_optimization_capabilities": "include_schema",
+    "validate_optimization_problem": "problem",
+    "recommend_backend": "problem",
+    "solve_optimization": "detail, problem",
+}
+
+
 def _valid_arguments(tool: str) -> dict:
     return {} if tool == "get_optimization_capabilities" else {"problem": _problem()}
 
@@ -66,8 +75,7 @@ async def test_an_undeclared_argument_is_refused_by_name(tool):
 
     assert text.startswith(f"Error executing tool {tool}: unknown argument")
     assert '"not_an_argument"' in text
-    declared = "include_schema" if tool == "get_optimization_capabilities" else "problem"
-    assert f"{tool} takes only: {declared}." in text
+    assert f"{tool} takes only: {DECLARED[tool]}." in text
     assert "refused, never ignored" in text
     # The name is reported, the value never is.
     assert "SECRET-VALUE" not in text
@@ -154,8 +162,10 @@ def test_argument_names_are_quoted_bounded_and_listed_in_order():
 
 @pytest.mark.parametrize("tool", PROBLEM_TOOLS)
 async def test_a_problem_sent_as_a_json_string_is_the_same_document(tool):
-    as_object = await _call(tool, {"problem": _problem()})
-    as_string = await _call(tool, {"problem": json.dumps(_problem())})
+    # A solve in full, so that the two results are compared on everything.
+    rest = {"detail": "full"} if tool == "solve_optimization" else {}
+    as_object = await _call(tool, {"problem": _problem(), **rest})
+    as_string = await _call(tool, {"problem": json.dumps(_problem()), **rest})
 
     assert as_string.is_error is False
     got, expected = as_string.structured_content, as_object.structured_content

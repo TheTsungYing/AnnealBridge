@@ -438,10 +438,14 @@ async def test_mcp_result_equals_the_library_result(load_example, example, solve
 
     library = service.solve(OptimizationProblem.model_validate(payload))
     async with Client(mcp) as client:
-        result = await client.call_tool("solve_optimization", {"problem": payload})
+        result = await client.call_tool(
+            "solve_optimization", {"problem": payload, "detail": "full"}
+        )
 
     assert result.is_error is False
     via_mcp = result.structured_content
+    # The one field the tool adds to the library's result.
+    assert via_mcp.pop("detail") == "full"
     assert via_mcp["status"] == "success"
     assert via_mcp["wall_clock_limit_reached"] is False
     assert without_run_facts(via_mcp) == without_run_facts(

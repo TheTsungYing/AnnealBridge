@@ -25,7 +25,10 @@ async def test_solve_knapsack_on_exact_backend(load_example):
     problem = load_example("knapsack.json", backend="exact")
 
     async with Client(mcp) as client:
-        result = await client.call_tool("solve_optimization", {"problem": problem})
+        # In full: a slack or encoding bit that is 0 must not be there either.
+        result = await client.call_tool(
+            "solve_optimization", {"problem": problem, "detail": "full"}
+        )
         assert result.is_error is False
         content = result.structured_content
 
@@ -72,7 +75,10 @@ async def test_solve_integer_knapsack_on_exact_backend(load_example):
     problem = load_example("integer_knapsack.json", backend="exact")
 
     async with Client(mcp) as client:
-        result = await client.call_tool("solve_optimization", {"problem": problem})
+        # In full: a slack or encoding bit that is 0 must not be there either.
+        result = await client.call_tool(
+            "solve_optimization", {"problem": problem, "detail": "full"}
+        )
         assert result.is_error is False
         content = result.structured_content
 
