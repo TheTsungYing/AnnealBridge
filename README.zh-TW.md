@@ -137,8 +137,9 @@ claude mcp add annealbridge -- uvx --from "annealbridge[mcp]" annealbridge-mcp
 如果你的 host 會在輸入選單列出 prompts，其中四個──`pick_subset`、`assign`、
 `schedule_shifts` 與 `schedule_jobs`──各自帶著 agent 把你自己的句子寫成一種
 日常請求類型的問題文件，再由它求解。server 同時提供 resources：
-`annealbridge://examples/` 底下的九個範例文件，以及 `annealbridge://schema`
-的完整問題 schema，agent 可以直接讀完整範例或 schema，不必用猜的。
+`annealbridge://examples/` 底下的九個範例文件、`annealbridge://schema` 的完整
+問題 schema，以及 `annealbridge://guide` 的建模指引，agent 可以直接讀完整範例、
+schema 或撰寫文件的規則，不必用猜的。
 
 **它不適合什麼。** AnnealBridge 不處理連續（實數）變數、非線性目標函式或非
 線性限制式。只有 `exact` 能證明一個答案是最佳解、或證明不存在可行解，而且它

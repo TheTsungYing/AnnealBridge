@@ -151,11 +151,12 @@ async def test_solve_docstring_points_at_recommend_backend():
 # What a host receives before the first call: every tool definition in
 # tools/list plus the instructions from initialize. Most hosts place the
 # descriptions and input schemas in the model's context for the whole
-# session, so this is a cost every conversation pays. Measured at about
-# 72,500 characters when the budget was set (0.5.0 published 168,000, the
-# problem schema three times over); the ceiling leaves room for a few new
-# fields, not for a second copy of the schema.
-CONTEXT_BUDGET_CHARS = 75_000
+# session, so this is a cost every conversation pays. Measured at 66,569
+# characters when the budget was set, after the long modeling guidance moved
+# from the instructions to a resource (0.7.0 published 74,747, and 0.5.0
+# 168,000, the problem schema three times over); the ceiling leaves room for
+# a few new fields, not for a second copy of the schema or of the guide.
+CONTEXT_BUDGET_CHARS = 68_500
 # validate / recommend point at the problem schema instead of repeating it.
 POINTER_SCHEMA_BUDGET_CHARS = 1_000
 

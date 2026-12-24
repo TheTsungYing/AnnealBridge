@@ -3,7 +3,7 @@
 # MCP server
 
 This page covers the `annealbridge-mcp` server: how to install it, the four
-tools it exposes alongside its four prompts and ten resources, how to
+tools it exposes alongside its four prompts and eleven resources, how to
 configure Claude Desktop and other MCP hosts, the streamable-http transport,
 the MCP Inspector, and when an agent should call each tool.
 
@@ -213,106 +213,131 @@ every other client of the server.
 ### Server instructions
 
 At initialize the server hands the host a short instructions text alongside
-its name and version (the installed package version). It carries what the
-per-tool descriptions cannot: the everyday requests the server is for — which
-items to take within a budget or capacity, how to assign people or jobs to
-seats, shifts or machines, in which order to visit a handful of places, how to
-split things into groups or pick a subset meeting several requirements at
-once — so an agent reaches for it when the user never says "optimization";
-when each tool is worth a call — on a local backend the agent may go straight
-to `solve_optimization`, since an invalid document comes back as
-`invalid_problem` carrying the same errors and recommended actions
-`validate_optimization_problem` would give, while a remote backend or a large
-problem is validated first and `get_optimization_capabilities` is for when the
-backend list with its limits or the full schema is actually needed, the schema
-only on request; a **choosing a backend** section; the rules a first document
-most often breaks
-(schema version `1.1` or later for integer variables, `1.2` or later for
-cardinality constraints and `1.3` for templates, each version accepting
-everything the ones before it do; a
-counting rule — exactly, at most or at least *k* of a set of binary
-variables — written in `cardinality_constraints`, where a hard at-most-one
-needs no slack variable on a bqm backend; integer coefficients on
-inequalities; unknown fields being rejected; leaving `solver.postprocess`
-at its default; writing
-[order and timing](problem-format.md#order-and-timing-scheduling) as
-at-most-one constraints, never as an inequality over start times; when to set
-`solver.wall_clock_limit_seconds`); a short note on
-[templates](problem-format.md#templates-version-13) — index sets, parameters,
-variable families and template lists that the server expands, for a problem
-whose rules repeat over sets, with the `tsp_template` example to read; and one
-complete minimal problem,
-so an agent learns the document shape before its first call rather than from
-its first error. The field descriptions in `problem_json_schema` (returned when
-`get_optimization_capabilities` is called with `include_schema: true`) serve
-the same purpose one level down. Neither names a configuration value or a
-limit; those come from `get_optimization_capabilities`.
+its name and version (the installed package version). It is guidance for the
+agent, and what an agent sees of it depends on the host: hosts cut the
+instructions, defer the tool descriptions, or do both. The guidance is
+therefore delivered in three layers, and `tests/mcp/test_host_limits.py` holds
+each one inside the limits that are known.
 
-Three sections are about the agent's own behaviour rather than the document.
-The first is the backend section: a backend the user named is used as
-given and never substituted; otherwise the agent calls `recommend_backend`
-and, when the first usable entry is a local backend, runs it **without
-asking** — local backends are free, and a question before every solve is a
-round trip the user did not ask for. The reason codes say why that entry
-leads — an exhaustive backend that fits proves optimality,
-`R_DENSE_STRENGTH` marks a local heuristic that reaches the same energy
-faster on this problem's shape and `R_PENALTY_WEAKNESS` one with a lower hit
-rate on it — and the answer says which backend ran and why, and whether the
-result is the proven optimum (`optimality_proven`). The agent is told to ask
-first in two cases only: the backend to run is a remote one, which spends
-vendor quota and needs credentials, or the user asked to compare backends or
-to be consulted; it then presents the top entries with one-line reasons. The
-server's own rule is unchanged: `recommend_backend` advises, and
-`solve_optimization` runs exactly the backend the document names.
+| Layer | What it carries | Held to |
+| --- | --- | --- |
+| Instructions, first line | what the server is for and when to call it | 250 characters |
+| Instructions, first paragraph | the same, plus "prefer it to working the answer out yourself" and which tool to call | 512 characters |
+| Instructions, whole text | how to answer the user, how to use the tools, what an `infeasible` result allows the agent to say, and the few modeling rules no error message would teach | 4,096 characters; the answer rules end within the first 2,048 |
+| Tool descriptions | when to call each tool; `solve_optimization` ends in the same infeasible and answer rules, word for word | 4,096 characters each |
+| `annealbridge://guide` | everything longer, read when it is needed (see [Resources](#resources)) | no host limit |
 
-A **reading an "infeasible" result** section keeps an agent from overstating
-a failed search. On `status: "infeasible"` the agent reads
-`infeasibility_proven` first. Only when it is `true` — an exhaustive backend
-enumerated every assignment and none was feasible — may the agent tell the
-user that no solution exists. When it is `false`, a heuristic or remote
-backend found no feasible solution this time, which proves nothing: the
-agent says exactly that, never "there is no solution", and offers a next
-step — an exhaustive backend if `recommend_backend` lists one as usable,
-another backend or more reads, or relaxing the requirement that
-`infeasibility` shows was rejected most often. Either way the agent names that
-rule in the user's words and offers concrete ways out, such as one more person
-or a later deadline. It presents the rule as a lead, not as the cause: the
-rates count how often each constraint was broken, and when two people working
-one shift each are to cover three shifts, every constraint is broken equally
-often. In such a tie the agent says that no rule stands out and tells which
-rule the `closest_candidate` still breaks, such as a shift nobody covers, as
-a diagnosis and never as an answer.
+The limits, as read on 2026-12-24:
 
-An **answering** section is for a user who knows the problem but not
+| Host | What it does | Source |
+| --- | --- | --- |
+| Claude Code | Cuts server instructions, and the description of a tool that loads upfront, after 4,096 characters (2,048 before v2.1.296). By default it defers MCP tools: a session starts with the tool names and the instructions only. A tool found through tool search gets 16,384 characters, but the search itself matches only the part within the shorter limit. | [Claude Code: MCP](https://code.claude.com/docs/en/mcp) |
+| Codex | Until a tool of the server is loaded, shows the model the first line of the instructions only, at most 250 characters. | [`tools.rs`, `rust-v0.171.0`](https://github.com/openai/codex/blob/rust-v0.171.0/codex-rs/core/src/context/world_state/tools.rs) |
+| Codex | Advises server authors to keep the first 512 characters of the instructions self-contained. | [Codex: MCP](https://learn.chatgpt.com/docs/extend/mcp.md?surface=cli) |
+
+Other hosts may have limits of their own that are not known here.
+
+The answer rules are in the instructions, in the `solve_optimization`
+description and in every [prompt](#prompts) on purpose: a host that cuts or
+defers one of them still delivers another. All three are built from one text,
+so they cannot disagree. Neither the instructions nor the guide names a
+configuration value or a limit; those come from
+`get_optimization_capabilities`.
+
+**The first paragraph** names the everyday requests the server is for —
+schedule, roster, assign, pick within a limit, group, order — so an agent
+reaches for it when the user never says "optimization", and tells it to prefer
+the server to working the answer out itself even for a small case, because the
+result is re-validated against the original rules.
+
+**The answer rules** are for a user who knows the problem but not
 optimization. What the user says must hold becomes a hard rule and what would
 be nice a soft one with a weight; the agent asks only when it cannot tell
-which is meant. Rules with nothing to score still need an `objective`, written
-with `"linear_terms": []`; only the relative size of the weights then matters,
-so an ordinary wish gets 1 and one the user stresses gets more. The agent does
-not ask the user to confirm the rules before a local solve, which is free: it
-solves, then lists the rules as it understood them, for the user to correct.
-The result is a table in the user's own terms (people by shifts, machines by
-time slots) instead of variable names, followed by whether each of the user's
-rules is kept, read from `constraint_evaluations` — a rule written as several
-constraints is kept only if all of them are satisfied, and one met by leaving
-variables out, such as a start past the deadline, has no entry because it
-always holds. The backend that ran, why, and whether the result is proven the
-best take one plain sentence about the method, without backend identifiers,
-field names or reason codes unless the user asks. All of it is in the user's
-language. Every prompt carries the same text, because not every host offers
-prompts.
+which is meant. Rules with nothing to score are written with
+`"linear_terms": []` in the `objective`; only the relative size of the weights
+then matters, so an ordinary wish gets 1 and one the user stresses gets more.
+The agent does not ask the user to confirm the rules before a local solve,
+which is free: it solves, then lists the rules as it understood them, for the
+user to correct. The result is a table in the user's own terms (people by
+shifts, machines by time slots) instead of variable names, followed by whether
+each of the user's rules is kept, read from `constraint_evaluations` — a rule
+written as several constraints is kept only if all of them are satisfied, and
+one met by leaving variables out, such as a start past the deadline, has no
+entry because it always holds. Which method ran and whether the result is
+proven the best take one plain sentence, without backend identifiers, field
+names or reason codes unless the user asks. All of it is in the user's
+language.
 
-The instructions also say where the document format is written down: the
-`problem` parameter of `solve_optimization` publishes the problem schema with
-one line per field, `validate_optimization_problem` and `recommend_backend`
-take that same document, and the `annealbridge://schema` resource (or
-`get_optimization_capabilities` with `include_schema: true`) has every
-field's full description. They state that a tool takes only the arguments it
-declares, and that solver settings such as the backend belong in the
-document, not in the call (see [Tool arguments](#tool-arguments)). And they
-name the server's other two surfaces — the four [prompts](#prompts) and the
-[resources](#resources) under `annealbridge://` — so an agent that reads
-nothing else still learns they are there.
+**How to use the tools.** On a local backend the agent goes straight to
+`solve_optimization`: an invalid document comes back as `invalid_problem`
+carrying the errors and recommended actions `validate_optimization_problem`
+would give. A remote backend or a large problem is validated first. A backend
+the user named is used as given and never substituted; otherwise the agent
+calls `recommend_backend` and, when the first usable entry is a local backend,
+runs it **without asking** — local backends are free, and a question before
+every solve is a round trip the user did not ask for. It asks first in two
+cases only: the backend to run is a remote one, which spends vendor quota, or
+the user wanted to compare backends. The server's own rule is unchanged:
+`recommend_backend` advises, and `solve_optimization` runs exactly the backend
+the document names. Before a first document the agent is sent to
+`annealbridge://guide`.
+
+**When the status is `infeasible`** the agent reads `infeasibility_proven`
+first. Only when it is `true` — an exhaustive backend enumerated every
+assignment and none was feasible — may it tell the user that no solution
+exists. When it is `false`, a heuristic or remote backend found no feasible
+solution this time, which proves nothing: the agent says exactly that and
+offers another backend, more reads or a relaxed rule. Either way it names the
+rule that `infeasibility` shows was broken most often, in the user's words,
+and offers concrete ways out, such as one more person or a later deadline. It
+presents the rule as a lead, not as the cause: the rates count how often each
+constraint was broken, and when two people working one shift each are to cover
+three shifts, every constraint is broken equally often. In such a tie the
+agent says so and tells which rule the `closest_candidate` still breaks, such
+as a shift nobody covers, as a diagnosis and never as an answer.
+
+**The rules no error message will catch** are the ones an agent would
+otherwise never learn, because a document that breaks them is still valid:
+leave `solver.penalty_multiplier` and `solver.postprocess` at their defaults,
+and write [order and timing](problem-format.md#order-and-timing-scheduling) as
+at-most-one constraints, never as an inequality over start times. Solver
+settings such as the backend belong in the document, not in the call (see
+[Tool arguments](#tool-arguments)).
+
+**The guide**, `annealbridge://guide`, holds what used to make the
+instructions too long to arrive:
+
+- when each tool is worth a call, in full;
+- where the document format is written down: the `problem` parameter of
+  `solve_optimization` publishes the problem schema with one line per field,
+  `validate_optimization_problem` and `recommend_backend` take that same
+  document, and the `annealbridge://schema` resource (or
+  `get_optimization_capabilities` with `include_schema: true`) has every
+  field's full description; the four [prompts](#prompts) and the example
+  [resources](#resources) are listed there too;
+- how to choose a backend, including what the reason codes mean — an
+  exhaustive backend that fits proves optimality, `R_DENSE_STRENGTH` marks a
+  local heuristic that reaches the same energy faster on this problem's shape
+  and `R_PENALTY_WEAKNESS` one with a lower hit rate on it;
+- how to read an `infeasible` result, including that an exhaustive backend, if
+  `recommend_backend` lists one as usable, settles the question;
+- the rules a first document most often breaks: schema version `1.1` or later
+  for integer variables, `1.2` or later for cardinality constraints and `1.3`
+  for templates, each version accepting everything the ones before it do; a
+  counting rule — exactly, at most or at least *k* of a set of binary
+  variables — written in `cardinality_constraints`, where a hard at-most-one
+  needs no slack variable on a bqm backend; integer coefficients on
+  inequalities; unknown fields being rejected; `solver.postprocess` in detail;
+  order and timing in full; when to set `solver.wall_clock_limit_seconds`;
+- [templates](problem-format.md#templates-version-13) — index sets,
+  parameters, variable families and template lists that the server expands,
+  for a problem whose rules repeat over sets;
+- one complete minimal problem, so an agent learns the document shape before
+  its first call rather than from its first error.
+
+Most rules in the guide are also enforced: an agent on a host that cannot read
+resources learns them from the errors of its first attempt, each with a
+recommended action.
 
 A `problem` argument that does not fit the schema — a field the schema does
 not declare at any level (refused, never dropped), a missing required field,
@@ -392,27 +417,32 @@ number of characters of each tool definition serialised to JSON (by alias,
 the number of characters of the instructions text. They are not a
 measurement of what any particular host puts in the model's context.
 
-| | 0.5.0 | 0.6.0 | 0.7.0 |
-| --- | ---: | ---: | ---: |
-| `tools/list` | 159,666 | 62,794 | 62,914 |
-| Instructions | 8,315 | 9,692 | 11,833 |
-| **Total** | **167,981** | **72,486** | **74,747** |
+| | 0.5.0 | 0.6.0 | 0.7.0 | Unreleased |
+| --- | ---: | ---: | ---: | ---: |
+| `tools/list` | 159,666 | 62,794 | 62,914 | 63,003 |
+| Instructions | 8,315 | 9,692 | 11,833 | 3,566 |
+| **Total** | **167,981** | **72,486** | **74,747** | **66,569** |
 
 In 0.5.0 the full problem schema, about 36,200 characters, appeared once in
 each of the three tools that take a `problem`. The instructions grew in 0.7.0
 mainly by the rules for answering a user who does not know optimization and
-for order and timing. In 0.7.0 the tools measure:
+for order and timing; since then the longer guidance, 10,571 characters, is the
+`annealbridge://guide` resource, which costs nothing until an agent reads it.
+The tools measure:
 
-| Tool | Characters |
-| --- | ---: |
-| `get_optimization_capabilities` | 6,176 |
-| `validate_optimization_problem` | 4,796 |
-| `recommend_backend` | 5,811 |
-| `solve_optimization` | 46,131 (input schema about 25,700, output schema about 16,500) |
+| Tool | 0.7.0 | Unreleased |
+| --- | ---: | ---: |
+| `get_optimization_capabilities` | 6,176 | 6,197 |
+| `validate_optimization_problem` | 4,796 | 4,796 |
+| `recommend_backend` | 5,811 | 5,811 |
+| `solve_optimization` | 46,131 | 46,199 |
 
-At a rough four characters per token, the 0.7.0 total is in the order of
-19,000 tokens, against about 42,000 in 0.5.0; that is an estimate, not a count
-from any tokenizer.
+In `solve_optimization` the input schema takes about 25,700 characters and the
+output schema about 16,500.
+
+At a rough four characters per token, the current total is in the order of
+17,000 tokens, against about 19,000 in 0.7.0 and 42,000 in 0.5.0; that is an
+estimate, not a count from any tokenizer.
 
 The reduction from 0.5.0 to 0.6.0 comes from three changes, all at the
 `tools/list` boundary:
@@ -445,9 +475,10 @@ a value of the wrong type at any level still comes back as `UNKNOWN_FIELD`,
 `recommended_action`.
 
 `tests/mcp/test_tools_list.py` holds the line: the total above must stay
-within 75,000 characters, and the input schemas of
+within 68,500 characters, and the input schemas of
 `validate_optimization_problem` and `recommend_backend` within 1,000
-characters each. A change that crosses the budget is meant to be shortened,
+characters each. (The limits of single hosts are a separate matter; see
+[Server instructions](#server-instructions).) A change that crosses the budget is meant to be shortened,
 or the budget raised deliberately and the figures on this page updated with
 it.
 
@@ -460,7 +491,7 @@ Describes what this server accepts and which backends are usable right now.
   it is left out unless it is asked for: the backend list an agent usually
   wants is a fraction of the size. Pass `true` when the schema itself is
   needed — an unfamiliar field, the exact shape of an integer variable, or
-  anything the example in the server instructions does not cover.
+  anything the example in the [modeling guide](#resources) does not cover.
 - **Returns:** `OptimizationCapabilities` — the supported variable types,
   constraint operators and objective terms, the accepted schema versions,
   whether inequalities require integer coefficients, the installed package
@@ -473,9 +504,9 @@ Describes what this server accepts and which backends are usable right now.
   declares none) and its resource limits.
 - **When to call:** when the agent needs the list of backends with their
   limits, or the full problem schema. Not before every problem — a small
-  binary problem on a local backend can follow the example in the server
-  instructions. Pass `include_schema: true` when the document needs more
-  than the example in the server instructions shows. It performs no solving
+  binary problem on a local backend can follow the example at the end of
+  `annealbridge://guide`. Pass `include_schema: true` when the document needs
+  more than that example shows. It performs no solving
   and no network requests.
 
 `schema_version` is the newest accepted version (`"1.3"`) and
@@ -778,8 +809,8 @@ what the objective and the constraints look like for that shape, which schema
 version to declare, which tools to call and in what order, and how to present
 the result to someone who does not know optimization — followed by the
 smallest complete document of that shape, embedded in full. The guidance
-repeats what the [server instructions](#server-instructions) already say and
-adds no rule of its own; like them it names no configuration value and no
+repeats what the [server instructions](#server-instructions) and the modeling
+guide already say and adds no rule of its own; like them it names no configuration value and no
 limit. A test parses each embedded document, validates it against the schema
 and solves it on `exact` to its proven optimum, so the example an agent copies
 is one that runs. The `assign`, `schedule_shifts` and `schedule_jobs`
@@ -820,8 +851,14 @@ then solves with the tools above.
 | `annealbridge://examples/tsp_template` | The four-city travelling salesman problem of `tsp`, written with templates: two index sets (one cyclic), a distance table, one variable family, a quadratic term template and two cardinality constraint templates, which the server expands into the same 16 variables, 48 terms and 8 constraints. Schema version `1.3` |
 | `annealbridge://examples/shift_scheduling_week` | Six people, seven days, a day and a night shift, written with templates: one variable family, a minimized dislike objective and every rule a cardinality constraint template — hard cover per shift, one shift a day, no day shift right after a night shift, at most four shifts each and one person away on weekdays, plus soft wishes for a day off with a weight. The server expands it into 84 variables, too many for `exact`, so it names `tabu`. Schema version `1.3` |
 | `annealbridge://schema` | The full `OptimizationProblem` JSON schema, a description on every field |
+| `annealbridge://guide` | The modeling guide: when to call each tool, how to choose a backend, how to read an `infeasible` result, the rules a first document most often breaks, templates, and a complete minimal problem |
 
-All ten are served as `application/json`.
+The guide is served as `text/plain`, the other ten as `application/json`.
+
+The guide is the long form of the
+[server instructions](#server-instructions), which hosts cut after a few
+thousand characters: the instructions tell an agent to read it before it
+writes a first document.
 
 The nine examples are the repository's [`examples/*.json`](../examples),
 shipped inside the package as data files (`annealbridge/interfaces/examples/`)
@@ -831,7 +868,7 @@ a core install without the `[mcp]` extra reads the same documents. A test
 holds the packaged and repository copies byte-for-byte equal, so the document
 an agent reads over MCP cannot drift from the file the README links to. Each
 is a complete, runnable document: read one instead of guessing at a shape the
-server instructions' minimal example does not cover.
+guide's minimal example does not cover.
 
 The schema resource is the same text `annealbridge export-schema` prints and
 the same object `get_optimization_capabilities` returns as
@@ -926,9 +963,22 @@ Desktop configuration above:
 command = "uvx"
 args = ["--from", "annealbridge[mcp]", "annealbridge-mcp"]
 env = { ANNEALBRIDGE_ALLOW_REMOTE = "false" }
+required = true
+startup_timeout_sec = 60
 ```
 
-Source: <https://developers.openai.com/codex/mcp>.
+The last two lines make Codex wait until the server is ready. Without them it
+gives a server one second before it builds the first list of tools, and this
+server took more than four in a test with Codex, so a request sent right away
+can be answered without it. `startup_timeout_sec` is the most Codex waits (10 seconds by
+default); the first `uvx` start can take longer still, so do the `--version`
+warm-up from [Installation](#installation) first. The price of
+`required = true` is that Codex refuses to start when this server is not ready
+in time. To wait without that, leave the line out and set
+`mcp_optional_startup_grace_ms = 0` at the top level of the file, above every
+table: Codex then waits for each server's own `startup_timeout_sec`.
+
+Source: <https://learn.chatgpt.com/docs/extend/mcp.md?surface=cli>.
 
 ## Streamable HTTP
 
@@ -979,7 +1029,7 @@ Inspector:
 npx @modelcontextprotocol/inspector annealbridge-mcp
 ```
 
-Either way the Inspector lists the four tools, the four prompts and the ten
+Either way the Inspector lists the four tools, the four prompts and the eleven
 resources, shows the tools' generated input/output schemas, and lets you
 submit a problem JSON by hand, render a prompt and read a resource — the
 fastest way to see what an agent will see.
@@ -996,7 +1046,7 @@ it is what a simple problem takes.
    version to declare, which
    backends are `available` *and* `enabled` on this server, and what limits
    they enforce. It is worth the round trip when the document goes beyond the
-   shape the server instructions already show, or when a backend's
+   shape the example in `annealbridge://guide` shows, or when a backend's
    availability or limits matter before formulating — a large problem aimed at
    a backend that is switched off wastes the whole formulation.
 2. **`validate_optimization_problem`** — before spending anything on a remote
@@ -1011,8 +1061,8 @@ it is what a simple problem takes.
    backend it wants into `solver.backend`, and a backend the user *did* name
    is used as given. When the first usable entry is a local backend, the
    server instructions tell the agent to run it without asking and to say in
-   the answer which backend ran and why; it asks first only before a remote
-   backend, or when the user wanted to compare backends or be consulted.
+   the answer, in plain words, which method ran; it asks first only before a
+   remote backend, or when the user wanted to compare backends or be consulted.
 4. **`solve_optimization`** — last, whether or not the steps above were taken.
    Its result carries the ranked solutions and, on failure, a structured error
    with a recommended action. Its `warnings` are the same ones step 2 gives for
@@ -1020,9 +1070,9 @@ it is what a simple problem takes.
 
 The fast path is shorter. For a small binary problem on a local backend, the
 agent writes the document and calls `solve_optimization` directly — with
-`recommend_backend` first when the user named no backend, and, when more than
-one local backend is usable, still asking which to run as the server
-instructions say. An invalid document does not cost a solve: it comes back as
+`recommend_backend` first when the user named no backend, running its first
+usable local entry without asking, as the server instructions say. An invalid
+document does not cost a solve: it comes back as
 `invalid_problem` with the same errors and `recommended_action`
 `validate_optimization_problem` would have given, and the corrected document
 is sent again. On a host that asks the user to approve every tool call, that

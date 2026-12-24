@@ -1,12 +1,13 @@
-"""The ten MCP resources, through a real client.
+"""The eleven MCP resources, through a real client.
 
 An agent reads a resource instead of guessing what a complete document looks
 like, so the nine examples must be the repository's own ``examples/*.json``
 — shipped inside the package because the repository directory never reaches
 an installed wheel — and the schema must be the one the CLI's
-``export-schema`` prints. The drift guard below holds the two copies of each
-example byte-for-byte equal; without it the packaged copy could quietly fall
-behind the file the README links to.
+``export-schema`` prints. The modeling guide is the one resource that is
+prose; what it must say is checked in ``test_server_metadata.py``. The drift
+guard below holds the two copies of each example byte-for-byte equal; without
+it the packaged copy could quietly fall behind the file the README links to.
 """
 
 import json
@@ -19,7 +20,7 @@ from typer.testing import CliRunner
 
 from annealbridge.interfaces import bundled_examples
 from annealbridge.interfaces.cli.main import app
-from annealbridge.interfaces.mcp import mcp
+from annealbridge.interfaces.mcp import mcp, server
 from annealbridge.models import OptimizationProblem
 from tests.conftest import EXAMPLES_DIR
 
@@ -37,7 +38,8 @@ EXAMPLE_NAMES = (
     "shift_scheduling_week",
 )
 EXAMPLE_URIS = tuple(f"annealbridge://examples/{name}" for name in EXAMPLE_NAMES)
-ALL_URIS = EXAMPLE_URIS + ("annealbridge://schema",)
+JSON_URIS = EXAMPLE_URIS + ("annealbridge://schema",)
+ALL_URIS = JSON_URIS + ("annealbridge://guide",)
 
 # The directory the resources read from, inside the installed package: a
 # plain data directory of ``annealbridge.interfaces``, outside the ``mcp``
@@ -55,13 +57,16 @@ async def _read(uri: str):
     return result.contents[0]
 
 
-async def test_the_ten_resources_are_listed_with_their_metadata():
+async def test_the_eleven_resources_are_listed_with_their_metadata():
     async with Client(mcp) as client:
         listed = (await client.list_resources()).resources
 
     assert {str(resource.uri) for resource in listed} == set(ALL_URIS)
+    assert len(listed) == 11
     for resource in listed:
-        assert resource.mime_type == "application/json"
+        assert resource.mime_type == (
+            "application/json" if str(resource.uri) in JSON_URIS else "text/plain"
+        )
         assert resource.name
         assert resource.title
         assert resource.description
@@ -128,6 +133,17 @@ async def test_the_schema_resource_is_what_export_schema_prints():
     exported = runner.invoke(app, ["export-schema"])
     assert exported.exit_code == 0
     assert json.loads(exported.output) == schema
+
+
+async def test_the_guide_resource_ends_on_a_complete_document():
+    content = await _read("annealbridge://guide")
+
+    assert content.mime_type == "text/plain"
+    assert content.text == server.MODELING_GUIDE
+    # An agent copies this document, so it is parsed from what was served.
+    document = json.loads(content.text[content.text.index("\n{\n") :])
+    assert document == server.EXAMPLE_PROBLEM
+    assert OptimizationProblem.model_validate(document).name == "knapsack"
 
 
 async def test_an_unknown_resource_uri_is_refused():

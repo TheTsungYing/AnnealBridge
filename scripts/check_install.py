@@ -349,7 +349,7 @@ async def run_mcp_checks(problems: dict[str, dict]) -> None:
                 tools = (await client.list_tools()).tools
                 assert sorted(tool.name for tool in tools) == MCP_TOOLS
                 assert client.server_info.version == metadata.version("annealbridge")
-                assert "When to call each tool" in client.instructions
+                assert "annealbridge://guide" in client.instructions
 
             with check("MCP prompts and resources"):
                 listed_prompts = (await client.list_prompts()).prompts
@@ -370,6 +370,7 @@ async def run_mcp_checks(problems: dict[str, dict]) -> None:
                     "annealbridge://examples/shift_scheduling_week",
                     "annealbridge://examples/tsp",
                     "annealbridge://examples/tsp_template",
+                    "annealbridge://guide",
                     "annealbridge://schema",
                 ]
                 # The examples are package data; the wheel must actually ship
@@ -381,6 +382,8 @@ async def run_mcp_checks(problems: dict[str, dict]) -> None:
                 ), "the packaged knapsack example differs from the shipped one"
                 schema = await client.read_resource("annealbridge://schema")
                 assert "properties" in json.loads(schema.contents[0].text)
+                guide = await client.read_resource("annealbridge://guide")
+                assert "When to call each tool" in guide.contents[0].text
 
             with check("MCP capabilities"):
                 # The schema only comes back when it is asked for; the plain

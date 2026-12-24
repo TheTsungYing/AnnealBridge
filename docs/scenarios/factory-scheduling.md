@@ -43,6 +43,8 @@ the day has, the easier the problem is.
 
 ## A request you can paste
 
+> Please use AnnealBridge for the request below.
+>
 > Please schedule three orders, A, B and C, on two machines: one for cutting and
 > one for painting. We have 5 hours.
 >
@@ -59,7 +61,9 @@ the day has, the easier the problem is.
 > If possible, finish the important orders early. An hour of waiting for A counts
 > 3, for C it counts 2 and for B it counts 1.
 
-Change the orders, the machines and the times to your own and send it.
+Change the orders, the machines and the times to your own and send it. Keep
+the first sentence: for a small problem the assistant may work the answer out by
+itself, and naming AnnealBridge makes sure every rule is checked by it.
 
 ## What you get
 

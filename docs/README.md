@@ -25,7 +25,7 @@ prepare, a request to paste into an AI assistant, and what comes back.
 | [Output format](output-format.md) | `SolveResult` and everything inside it: ranked solutions, per-constraint evaluations, attempts and metadata |
 | [Error reference](errors.md) | The full error catalog and the warning codes, grouped by result status |
 | [CLI](cli.md) | The `annealbridge` commands, their options and their exit codes |
-| [MCP server](mcp.md) | The four MCP tools, the four prompts and ten resources, the stdio and streamable-HTTP transports, and host configuration |
+| [MCP server](mcp.md) | The four MCP tools, the four prompts and eleven resources, the stdio and streamable-HTTP transports, and host configuration |
 | [Backends](backends.md) | The eight solver backends: what each one does, what it needs, and which compilation path it takes |
 | [Configuration](configuration.md) | Every `ANNEALBRIDGE_*` setting, the vendor credential variables, and how they become an execution policy |
 

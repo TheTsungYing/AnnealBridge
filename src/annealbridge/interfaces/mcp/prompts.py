@@ -8,8 +8,9 @@ problem document — which decisions become variables, what the objective and
 the constraints are, which schema version to declare and which tools to call
 — followed by the smallest complete document of that shape.
 
-The guidance repeats what the server instructions already say and adds no
-rule of its own; like them it names no configuration value and no limit. The
+The guidance repeats what the server instructions and the modeling guide
+(``annealbridge://guide``) already say and adds no rule of its own; like
+them it names no configuration value and no limit. The
 example documents are kept as data so a test can prove each one is a valid,
 feasible problem.
 """
@@ -285,8 +286,9 @@ Request = Annotated[
 ]
 
 # Shared by the four prompts: how a document is finished, which tool runs it
-# and how the result is told to the user. Mirrors the server instructions —
-# the answer rules are the very same text — and adds no rule of its own.
+# and how the result is told to the user. Mirrors the server instructions and
+# the modeling guide — the infeasible and answer rules are the very same text
+# as in the instructions — and adds no rule of its own.
 _COMMON_TAIL = (
     """\
 Schema version: declare "version": "1.0" when every variable is binary and
@@ -341,9 +343,6 @@ get_optimization_capabilities with include_schema: true; complete example
 documents are under annealbridge://examples/. In the answer, say which backend
 ran and, when the result says so, that optimality was proven.
 
-When status is "infeasible":
-- Only when infeasibility_proven is true may you say that no solution exists;
-  otherwise say that none was found this time, which proves nothing.
 """
     + INFEASIBLE_ANSWER_RULE
     + "\n"

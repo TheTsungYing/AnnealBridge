@@ -36,7 +36,12 @@ from annealbridge.interfaces.mcp.models import (
     OptimizationCapabilities,
     build_capabilities,
 )
-from annealbridge.interfaces.mcp.server import get_state, mcp
+from annealbridge.interfaces.mcp.server import (
+    ANSWER_RULES,
+    INFEASIBLE_ANSWER_RULE,
+    get_state,
+    mcp,
+)
 from annealbridge.interfaces.problem_input import (
     invalid_recommendation_result,
     invalid_solve_result,
@@ -203,8 +208,8 @@ async def get_optimization_capabilities(
     backend, whether it is installed/configured (available), whether server
     policy permits it (enabled), and its resource limits. It is not required
     before every problem: for a small binary problem on a local backend the
-    example in the server instructions already shows the document shape. This
-    performs no solving and no network requests.
+    example at the end of the annealbridge://guide resource already shows the
+    document shape. This performs no solving and no network requests.
 
     problem_json_schema is null unless include_schema is true: the full
     problem JSON schema, with every field's complete description, is several
@@ -317,70 +322,66 @@ async def recommend_backend(
     return await anyio.to_thread.run_sync(get_state().service.recommend, parsed)
 
 
-@mcp.tool()
+# What a host shows for solve_optimization. A constant rather than the
+# function's docstring because it ends in the infeasible and answer rules,
+# the same text the instructions and the prompts carry: a host that defers or
+# cuts one of the three still delivers another. The second paragraph stays
+# near the front because Claude Code's tool search matches a query against
+# the first part of a description only. The length is held by
+# tests/mcp/test_host_limits.py; what does not fit is in annealbridge://guide.
+SOLVE_DESCRIPTION = (
+    """\
+Solve a structured binary or bounded-integer combinatorial optimization
+problem.
+
+Use this when the user asks which items to take within a budget, weight or
+capacity, how to assign people or jobs to seats, shifts or machines, in
+which order to visit a handful of places, or how to split things into
+groups or pick a subset that meets several requirements at once — anything
+expressible as yes/no or bounded-count decisions with a linear or quadratic
+score and linear rules, even when the user never says "optimization".
+
+Call this only after translating the user's request into a problem
+document: explicit binary or bounded-integer variables, an objective
+(linear/quadratic, minimize or maximize), and hard or soft linear or
+cardinality constraints. Do not pass natural-language requirements. Before
+a first document read the annealbridge://guide resource: the modeling rules,
+templates for a large regular problem and a complete example.
+annealbridge://schema has every field's full description.
+
+What no error message will tell you: soft constraint weights are in
+objective units. Leave solver.penalty_multiplier at its default; hard
+constraint penalties are managed by the server. Leave solver.postprocess at
+its default, "auto": on a backend that is not exhaustive it repairs and
+improves the samples of a problem with a hard constraint. Write order and
+timing as at-most-one constraints over start slots, never as a comparison
+of weighted sums of start times.
+
+On a local backend call this directly: an invalid document comes back as
+status invalid_problem with every error at once and a recommended_action.
+Call validate_optimization_problem first only before a remote backend or
+for a large problem. When the user named no backend, call recommend_backend
+and write its first usable entry into problem.solver.backend; ask the user
+first when that is a remote one.
+
+Returns ranked feasible solutions with per-constraint evaluations, or a
+structured error with a recommended_action. Read the result's warnings
+before trusting a weaker answer than expected.
+
+"""
+    + INFEASIBLE_ANSWER_RULE
+    + "\n"
+    + ANSWER_RULES
+).strip()
+
+
+@mcp.tool(description=SOLVE_DESCRIPTION)
 async def solve_optimization(
     problem: ProblemArgument, ctx: Context
 ) -> SolveResult:
-    """Solve a structured binary or bounded-integer combinatorial optimization
-    problem.
+    """Validate, compile, solve, re-validate and rank one problem.
 
-    Use this when the user asks which items to take within a budget, weight or
-    capacity, how to assign people or jobs to seats, shifts or machines, in
-    which order to visit a handful of places, or how to split things into
-    groups or pick a subset that meets several requirements at once — anything
-    expressible as yes/no or bounded-count decisions with a linear or quadratic
-    score and linear rules, even when the user never says "optimization".
-
-    Call this only after translating the user's request into a problem
-    document: explicit binary or bounded-integer variables, an objective
-    (linear/quadratic, minimize or maximize), and hard or soft linear or
-    cardinality constraints. Do not pass natural-language requirements. The
-    problem parameter's schema gives one line per field; the
-    annealbridge://schema resource, or get_optimization_capabilities with
-    include_schema: true, has every field's full description.
-
-    The rules a first document most often breaks: an integer variable needs
-    "type": "integer", both lower_bound and upper_bound, and "version": "1.1"
-    or later (a bqm backend encodes it in binary, so the compiled size grows
-    with the range of the bounds; a cqm backend takes it natively). A rule
-    that exactly, at most or at least k of a set of binary variables are
-    chosen is written in cardinality_constraints (the counted "variables",
-    "operator" and "rhs" k), which needs "version": "1.2" or later. A large,
-    regular problem (every city at every position, every person on every
-    shift) can be written once with templates, which need "version": "1.3";
-    they are expanded first, so solutions and constraint_evaluations use the
-    generated names (x[a,0], city_once[a]) and an error names the template's
-    own path. Inequality constraints (<=, >=) require integer coefficients
-    and right-hand sides. Soft constraint weights are in objective units.
-    Leave solver.penalty_multiplier at its default unless a previous result
-    was infeasible on a remote backend; hard constraint penalties are managed
-    by the server. Leave solver.postprocess at its default, "auto":
-    on a backend that is not exhaustive it repairs and improves the samples
-    of a problem with a hard constraint.
-
-    Call validate_optimization_problem first when planning to use a remote
-    backend or when the problem is large; on a local backend an invalid
-    document comes back as status invalid_problem with every error at once
-    (code, path and recommended_action; UNKNOWN_FIELD for a field the schema
-    does not declare, which is never ignored), so solving directly spends
-    nothing. When the user named no backend, call recommend_backend and run
-    its first usable entry; the choice remains yours and is written into
-    problem.solver.backend.
-
-    Returns ranked feasible solutions with per-constraint evaluations, or a
-    structured error with a recommended_action. When the status is infeasible,
-    read infeasibility_proven first: unless it is true (an exhaustive backend
-    enumerated every assignment), no feasible solution was found this time,
-    which does not mean none exists, and the answer must not say so. Then
-    read infeasibility for the candidate that came closest to feasibility and
-    the share of candidates each hard constraint rejected, so the answer can
-    name the binding requirement instead of only reporting failure. Whatever
-    the status, the result's warnings are the same advisory warnings
-    validate_optimization_problem gives for this backend followed by any
-    raised during the run; read them before trusting a weaker answer than
-    expected. If the user did not name a backend, say in the answer which
-    backend ran and why, and whether the result is the proven optimum
-    (optimality_proven).
+    The host is shown ``SOLVE_DESCRIPTION``, not this docstring.
     """
     started = time.perf_counter()
     # Parsed on a worker thread of its own, before the state is touched, so

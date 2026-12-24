@@ -42,7 +42,7 @@ SCANNED_FILES = [
 
 # Files (posix, relative to SRC_ROOT) whose example problem JSON may name a
 # backend as the value of a ``"backend"`` dict key. These dicts are sample
-# problems shown to MCP clients (prompts and server instructions), not
+# problems shown to MCP clients (prompts and the modeling guide), not
 # dispatch logic: nothing in the package branches on them. The exemption
 # covers that one dict-value position only; see ``_example_backend_values``.
 EXAMPLE_BACKEND_VALUE_FILES = frozenset(

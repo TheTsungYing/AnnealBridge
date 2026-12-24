@@ -45,7 +45,7 @@ if TYPE_CHECKING:
     from mcp.server.mcpserver import Context
     from mcp_types import Tool as MCPTool
 
-# The smallest complete problem, shown to the host at initialize so an agent
+# The smallest complete problem, at the end of the modeling guide so an agent
 # learns the document shape before its first call instead of from its first
 # error. Kept as data so a test can prove it parses against the schema.
 EXAMPLE_PROBLEM: dict = {
@@ -80,59 +80,105 @@ EXAMPLE_PROBLEM: dict = {
     "solver": {"backend": "exact"},
 }
 
-# How to answer a user who knows their own problem but not optimization. Kept
-# apart from the instructions below because the prompts carry the same text:
-# hosts differ in whether they offer prompts at all, so the rules have to be
-# in both places, and one copy cannot drift from the other. The infeasible
-# rule calls the violation counts a lead because that is all they are: when
-# three shifts are to be covered by two people working one each, every
-# constraint is broken equally often, and only the closest candidate shows
-# what goes wrong.
+# How to answer a user who knows their own problem but not optimization, and
+# what may be said about an "infeasible" result. One copy each, used in three
+# places on purpose: the instructions, every prompt and the description of
+# solve_optimization. Hosts differ in which of the three they deliver, cut or
+# defer, so the rules have to be in all of them and must not drift apart. The
+# infeasible rule calls the violation counts a lead because that is all they
+# are: when three shifts are to be covered by two people working one each,
+# every constraint is broken equally often, and only the closest candidate
+# shows what goes wrong.
 INFEASIBLE_ANSWER_RULE = """\
-- Either way, name in the user's words the rule that infeasibility shows was
-  broken most often - a lead, not a proven cause - and offer concrete ways
-  out, such as one more person, a later deadline or a rule that may bend.
-  When the rates are equal and no rule stands out, say so and tell which
-  rule its closest_candidate still breaks, such as a shift nobody covers: a
-  diagnosis, never to be shown as an answer.
+When status is "infeasible":
+- Only when infeasibility_proven is true may you say that no solution exists; otherwise
+  say that none was found this time, which proves nothing, and offer another backend,
+  more reads or a relaxed rule.
+- Either way, name in the user's words the rule that infeasibility shows was broken most
+  often - a lead, not a proven cause - and offer concrete ways out, such as one more
+  person, a later deadline or a rule that may bend. When the rates are equal, say so and
+  tell which rule its closest_candidate still breaks: a diagnosis, never an answer.
 """
 ANSWER_RULES = """\
 Answering a user who knows the problem, not optimization:
-- What "must" hold is a hard rule; "ideally" or "if possible" is a soft one
-  with a weight. Ask only when you cannot tell which is meant.
-- With rules but nothing to score, the objective is still required: write
-  {"direction": "minimize", "linear_terms": []}. Only the relative size of
-  the weights then matters: 1 for an ordinary wish, more for a stressed one.
-- Do not ask the user to confirm the rules before a local solve: solve, then
-  list the rules as you understood them, for the user to correct.
-- Show the result as a table in the user's own terms (people by shifts,
-  machines by time slots), never as variable names.
-- Say for each of the user's rules whether it is kept, read from
-  constraint_evaluations: a rule written as several constraints is kept only
-  if all of them are satisfied, and one met by leaving variables out has no
-  entry there because it always holds.
-- Say which backend ran, why, and whether the result is proven the best in
-  one plain sentence about the method: no backend identifiers, field names
-  or reason codes unless the user asks.
+- What "must" hold is a hard rule; "ideally" or "if possible" is a soft one with a
+  weight. Ask only when you cannot tell which is meant.
+- With rules but nothing to score, write the objective as
+  {"direction": "minimize", "linear_terms": []}; only the relative size of the weights
+  then matters: 1 for an ordinary wish, more for a stressed one.
+- Do not ask the user to confirm the rules before a local solve: solve, then list the
+  rules as you understood them, for the user to correct.
+- Show the result as a table in the user's own terms (people by shifts, machines by
+  time slots), never as variable names.
+- Say for each of the user's rules whether it is kept, read from constraint_evaluations:
+  a rule written as several constraints is kept only if all of them are satisfied, and
+  one met by leaving variables out has no entry there because it always holds.
+- Say which method ran and whether the result is proven the best in one plain sentence:
+  no backend identifiers, field names or reason codes unless the user asks.
 - Answer in the user's language.
 """
 
-# Server-level guidance the host shows the agent once, at initialize. It
-# complements the per-tool descriptions (which say *when* to call a tool)
-# with what only the whole server can say: the everyday requests the server
-# is for, when each tool is worth a call — a local backend can be solved
-# directly, a remote one or a large problem is validated first — how to turn
-# a recommendation into the one backend the request carries, which is to
-# run the first usable local one and to ask only before a remote one or when
-# the user wants a say, how to read an "infeasible" result without overstating
-# it, how to answer in the user's own terms, the rules a first document most
-# often breaks, how a large regular problem is written as schema 1.3
-# templates, and one complete example. Like every recommended_action it names
-# no configuration values and no limits — those come from
-# get_optimization_capabilities, and the reason codes it points at are
-# categorical, so nothing here goes stale when a setting changes.
+# Server-level guidance the host shows the agent, from initialize. Hosts cut
+# it: Claude Code keeps a fixed number of characters and drops the rest, and
+# Codex shows only the first line until a tool of this server is loaded. So
+# the order is by importance and the length is held by
+# tests/mcp/test_host_limits.py, which names each limit and its source:
+#
+# 1. the first line says what the server is for and when to call it;
+# 2. the first paragraph can be understood on its own;
+# 3. the answer rules come next, early enough for an older Claude Code;
+# 4. then how to use the tools, how to read an "infeasible" result, and the
+#    few modeling rules that no error message would teach.
+#
+# Everything longer is in MODELING_GUIDE below, which an agent reads when it
+# needs it. Like every recommended_action, neither names a configuration
+# value or a limit: those come from get_optimization_capabilities.
 SERVER_INSTRUCTIONS = (
-    """AnnealBridge solves combinatorial optimization problems that you write
+    """\
+AnnealBridge: call it for a request to schedule, roster, assign, pick within a limit, group or order things - it finds an answer, checks it against every rule and says whether it is proven best. Use it even when the user never says "optimization".
+Prefer it to working the answer out yourself, even for a small case: the result is re-validated against the original rules. Write the request as a JSON problem document and call solve_optimization.
+
+"""
+    + ANSWER_RULES
+    + """
+How to use it:
+- Call solve_optimization with the document. On a local backend call it directly: a wrong
+  document comes back as status "invalid_problem" with every error and a
+  recommended_action, so fix it and call again. Validate first
+  (validate_optimization_problem) only before a remote backend or for a large problem.
+- If the user named no backend, call recommend_backend and run its first usable entry
+  without asking when that is a local backend. Ask first only before a remote backend,
+  which spends vendor quota, or when the user wants to compare. A named backend is never
+  substituted.
+- Before a first document read the resource annealbridge://guide (modeling rules,
+  templates for large regular problems, a complete example). annealbridge://examples/
+  has complete documents and annealbridge://schema every field;
+  get_optimization_capabilities lists the backends and their limits.
+
+"""
+    + INFEASIBLE_ANSWER_RULE
+    + """
+Rules no error message will catch:
+- Leave solver.penalty_multiplier and solver.postprocess at their defaults.
+- Order and timing ("B only after A", one job at a time per machine): one binary per
+  task and start slot, and hard "<=" 1 cardinality constraints over the starts that
+  would clash. Never compare weighted sums of start times.
+- Solver settings such as the backend belong in the document (solver.backend), not in
+  tool arguments. An undeclared argument or field is refused, never ignored.
+"""
+)
+
+# The long form, served as the resource annealbridge://guide: when each tool
+# is worth a call, where the document format is written down, how a
+# recommendation becomes the one backend the request carries, how to read an
+# "infeasible" result without overstating it, the rules a first document most
+# often breaks, how a large regular problem is written as schema 1.3
+# templates, and one complete example. No host limit applies to it. The
+# reason codes it points at are categorical, so nothing here goes stale when
+# a setting changes.
+MODELING_GUIDE = (
+    """\
+AnnealBridge solves combinatorial optimization problems that you write
 as a structured JSON document (binary or bounded-integer variables, a linear
 or quadratic objective, hard and soft linear constraints, and hard and soft
 cardinality constraints on how many of a set of binary variables are
@@ -194,7 +240,8 @@ Choosing solver.backend:
   reaches the same energy faster on this problem's shape and
   R_PENALTY_WEAKNESS one with a lower hit rate on it. Say in the answer
   which backend ran and why, and whether the result is the proven optimum
-  (optimality_proven).
+  (optimality_proven) - in one plain sentence, without backend identifiers,
+  field names or reason codes unless the user asks.
 - Ask the user first only when the backend to run is a remote one, which
   spends vendor quota and needs credentials, or when the user asked to
   compare backends or to be consulted: then present the top entries with
@@ -211,11 +258,7 @@ Reading an "infeasible" result:
   recommend_backend lists one as usable (it settles the question), another
   backend or more reads, or relaxing the requirement that infeasibility
   shows was rejected most often.
-"""
-    + INFEASIBLE_ANSWER_RULE
-    + "\n"
-    + ANSWER_RULES
-    + """
+
 Rules a first document most often breaks:
 - Only the fields the problem JSON schema declares exist. A field the schema
   does not declare (at any level) is rejected as UNKNOWN_FIELD naming its
@@ -240,11 +283,14 @@ Rules a first document most often breaks:
   without a slack variable. A weighted sum, or a sum over integer
   variables, stays a linear constraint. constraints itself is still
   required: write "constraints": [] when every rule is a cardinality one.
+- The objective is still required when there are rules but nothing to score:
+  write {"direction": "minimize", "linear_terms": []}.
 - Inequality constraints (<=, >=) need integer coefficients and an integer
   rhs. Soft constraints need a positive weight in objective-value units;
   hard constraints must not carry one.
 - Leave solver.penalty_multiplier at its default: hard-constraint penalties
-  are managed by the server.
+  are managed by the server. The one reason to change it is a previous
+  result that was infeasible on a remote backend.
 - Leave solver.postprocess at its default, "auto": on a backend that is not
   exhaustive it repairs and locally improves the best few samples whenever
   the problem has a hard constraint, on this server's CPU and for no vendor

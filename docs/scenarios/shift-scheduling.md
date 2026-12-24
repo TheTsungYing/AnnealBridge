@@ -42,6 +42,8 @@ as far as possible.
 
 ## A request you can paste
 
+> Please use AnnealBridge for the request below.
+>
 > Please make next week's roster, Monday to Sunday, with a day shift and a night
 > shift every day.
 >
@@ -62,7 +64,9 @@ as far as possible.
 > - Ann would like Saturday and Sunday off, Ben would like Wednesday off, and
 >   Cal would like Sunday off.
 
-Change the names, the days and the rules to your own and send it.
+Change the names, the days and the rules to your own and send it. Keep
+the first sentence: for a small problem the assistant may work the answer out by
+itself, and naming AnnealBridge makes sure every rule is checked by it.
 
 ## What you get
 

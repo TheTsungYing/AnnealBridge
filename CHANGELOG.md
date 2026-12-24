@@ -7,6 +7,46 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Upgrade notes
+
+The tools, their arguments and their results, the problem schema, the error
+codes, the CLI and the settings are unchanged.
+
+- **The MCP server instructions are a different, much shorter text.** They go
+  from 11,833 to 3,566 characters, and the longer guidance is now the resource
+  `annealbridge://guide`. A client or test that looks for a phrase in the
+  instructions, such as "When to call each tool", finds it in the guide.
+- **One more MCP resource.** Resources go from ten to eleven, and the new one
+  is `text/plain`, not JSON. A client or test that compares the list, or parses
+  every resource as JSON, has to be updated.
+
+### Added
+
+- MCP resource `annealbridge://guide`, the modeling guide: when to call each
+  tool, how to choose a backend, how to read an `infeasible` result, the rules
+  a first document most often breaks, templates, and a complete minimal
+  problem. It holds what no longer fits into the instructions.
+- `docs/mcp.md` lists the length limits of the hosts that are known, with
+  their sources, and tests hold the instructions and the tool descriptions
+  within them. Its Codex configuration now waits for the server to be ready.
+
+### Changed
+
+- **The MCP server instructions fit into what hosts pass on.** Claude Code
+  keeps the first 4,096 characters of a server's instructions, and in 0.7.0 the
+  rules for answering a user came after that, so an agent there never saw them
+  and named backends and result fields in its answers. The instructions now
+  open with one line saying when to call the server, which is all Codex shows
+  before a tool is loaded, followed by the answer rules, how to use the tools,
+  what an `infeasible` result allows the agent to say and the few modeling
+  rules no error message would teach.
+- The `solve_optimization` description ends in the same answer and `infeasible`
+  rules, for hosts that show an agent the tool but not the full instructions.
+  To make room, the rules that an error message explains anyway moved to the
+  guide.
+- The requests to paste in `docs/scenarios/` begin by naming AnnealBridge: for
+  a small problem an assistant may otherwise work the answer out by itself.
+
 ## [0.7.0] - 2026-12-23
 
 ### Upgrade notes

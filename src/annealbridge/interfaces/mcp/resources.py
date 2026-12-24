@@ -1,4 +1,4 @@
-"""The MCP resources: the shipped example problems and the problem JSON schema.
+"""The MCP resources: the example problems, the problem schema and the guide.
 
 A host lists these under ``resources/list`` and an agent reads one instead of
 guessing what a complete document looks like. The examples, and each one's
@@ -6,17 +6,20 @@ name, title and description, come from
 :mod:`annealbridge.interfaces.bundled_examples` — the same registry the CLI's
 ``example`` command prints — so both interfaces serve the same files.
 The schema is the same ``OptimizationProblem.model_json_schema()`` the CLI's
-``export-schema`` prints, with the same indentation.
+``export-schema`` prints, with the same indentation. The guide is the long
+form of the server instructions: hosts cut those after a few thousand
+characters, so what does not fit there is read here instead.
 """
 
 import json
 from collections.abc import Callable
 
 from annealbridge.interfaces.bundled_examples import EXAMPLES, example_text
-from annealbridge.interfaces.mcp.server import mcp
+from annealbridge.interfaces.mcp.server import MODELING_GUIDE, mcp
 from annealbridge.models import OptimizationProblem
 
 JSON = "application/json"
+TEXT = "text/plain"
 
 
 def schema_text() -> str:
@@ -60,3 +63,20 @@ for _example in EXAMPLES:
 )
 def problem_schema() -> str:
     return schema_text()
+
+
+@mcp.resource(
+    "annealbridge://guide",
+    name="modeling_guide",
+    title="Modeling guide",
+    description=(
+        "How to turn a request into a problem document, to read before "
+        "writing a first one: when to call each tool, how to choose a "
+        "backend, how to read an infeasible result, the rules a first "
+        "document most often breaks, templates for a large regular problem, "
+        "and a minimal complete example."
+    ),
+    mime_type=TEXT,
+)
+def modeling_guide() -> str:
+    return MODELING_GUIDE

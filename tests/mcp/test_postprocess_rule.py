@@ -1,4 +1,4 @@
-"""The instructions' rule for ``solver.postprocess`` matches what the server does.
+"""The guide's rule for ``solver.postprocess`` matches what the server does.
 
 The rule tells an agent to leave the field at its default, ``"auto"``. A
 rule like that must never teach an agent to write a document the server
@@ -29,7 +29,7 @@ pytestmark = pytest.mark.anyio
 
 
 def _problem(backend: str, **solver: object) -> dict:
-    """The instructions' own example (one hard constraint) on ``backend``."""
+    """The guide's own example (one hard constraint) on ``backend``."""
     document = json.loads(json.dumps(server.EXAMPLE_PROBLEM))
     document["solver"] = {"backend": backend, **solver}
     return document
@@ -53,8 +53,8 @@ async def _local_backends() -> dict[str, dict]:
 
 
 def _rule() -> str:
-    """The postprocess bullet of the instructions, whitespace collapsed."""
-    text = server.SERVER_INSTRUCTIONS
+    """The postprocess bullet of the modeling guide, whitespace collapsed."""
+    text = server.MODELING_GUIDE
     start = text.index("- Leave solver.postprocess at its default")
     return " ".join(text[start : text.index("\n- ", start)].split())
 
@@ -68,7 +68,11 @@ def test_the_rule_says_to_leave_it_alone():
     assert "hard constraint" in rule
     assert "POSTPROCESS_SKIPPED" in rule
     assert '"none" switches it off' in rule
-    # The same rule where an agent meets it without the instructions.
+    # The same rule where an agent meets it without the guide.
+    assert (
+        "Leave solver.penalty_multiplier and solver.postprocess at their defaults"
+        in server.SERVER_INSTRUCTIONS
+    )
     prompt_tail = " ".join(prompts._COMMON_TAIL.split())
     assert 'Leave solver.postprocess at its default, "auto"' in prompt_tail
 
@@ -81,11 +85,15 @@ async def test_the_solve_description_carries_the_rule():
     assert "not exhaustive" in description
 
 
-def test_the_instructions_teach_precedence_without_comparing_start_times():
-    text = " ".join(server.SERVER_INSTRUCTIONS.split())
-    assert "B starts only after A has finished" in text
-    assert "Never compare weighted sums of start times" in text
-    assert "annealbridge://examples/factory_scheduling" in text
+def test_the_guidance_teaches_precedence_without_comparing_start_times():
+    guide = " ".join(server.MODELING_GUIDE.split())
+    assert "B starts only after A has finished" in guide
+    assert "Never compare weighted sums of start times" in guide
+    assert "annealbridge://examples/factory_scheduling" in guide
+    # No error message catches it, so the instructions carry it in short.
+    instructions = " ".join(server.SERVER_INSTRUCTIONS.split())
+    assert 'Order and timing ("B only after A"' in instructions
+    assert "Never compare weighted sums of start times" in instructions
 
 
 async def test_following_the_rule_on_a_heuristic_backend_raises_no_warning():
@@ -179,7 +187,7 @@ async def test_every_example_document_is_right_without_it():
         for name, backend in (await _local_backends()).items()
         if backend["exhaustive"]
     }
-    documents = {"instructions": server.EXAMPLE_PROBLEM, **prompts.EXAMPLES}
+    documents = {"guide": server.EXAMPLE_PROBLEM, **prompts.EXAMPLES}
     async with Client(mcp) as client:
         for name in example_names():
             resource = await client.read_resource(f"annealbridge://examples/{name}")

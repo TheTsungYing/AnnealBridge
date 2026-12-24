@@ -81,15 +81,15 @@ ANSWER_RULE_PHRASES = (
     "name in the user's words the rule that infeasibility shows was broken "
     "most often - a lead, not a proven cause",
     "offer concrete ways out",
-    "When the rates are equal and no rule stands out, say so and tell which "
-    "rule its closest_candidate still breaks",
-    "a diagnosis, never to be shown as an answer",
-    'the objective is still required: write {"direction": "minimize", '
-    '"linear_terms": []}',
-    "Only the relative size of the weights then matters: 1 for an ordinary "
+    "When the rates are equal, say so and tell which rule its "
+    "closest_candidate still breaks",
+    "a diagnosis, never an answer",
+    'With rules but nothing to score, write the objective as {"direction": '
+    '"minimize", "linear_terms": []}',
+    "only the relative size of the weights then matters: 1 for an ordinary "
     "wish, more for a stressed one",
-    "Say which backend ran, why, and whether the result is proven the best in "
-    "one plain sentence about the method",
+    "Say which method ran and whether the result is proven the best in one "
+    "plain sentence",
     "no backend identifiers, field names or reason codes unless the user asks",
     "Answer in the user's language",
 )
@@ -205,7 +205,7 @@ async def test_the_guidance_names_the_tools_and_no_configuration_value(name):
 
 @pytest.mark.parametrize("name", PROMPT_NAMES)
 async def test_the_guidance_runs_the_recommended_local_backend_without_asking(name):
-    """Same rule as the server instructions' "Choosing solver.backend"."""
+    """Same rule as the modeling guide's "Choosing solver.backend"."""
     text = " ".join((await _prompt_text(name)).split())
 
     assert (
@@ -220,13 +220,18 @@ async def test_the_guidance_runs_the_recommended_local_backend_without_asking(na
 @pytest.mark.parametrize("name", PROMPT_NAMES)
 async def test_the_answer_rules_are_in_the_prompt_and_in_the_instructions(name):
     """Hosts differ in whether they offer prompts, so the rules live in the
-    instructions; an agent that starts from a prompt gets the same ones."""
+    instructions; an agent that starts from a prompt gets the same ones, and
+    so does one whose host shows it only the solve_optimization tool."""
+    async with Client(mcp) as client:
+        tools = {tool.name: tool for tool in (await client.list_tools()).tools}
     text = " ".join((await _prompt_text(name)).split())
     instructions = " ".join(server.SERVER_INSTRUCTIONS.split())
+    description = " ".join(tools["solve_optimization"].description.split())
 
     for phrase in ANSWER_RULE_PHRASES:
         assert phrase in text, phrase
         assert phrase in instructions, phrase
+        assert phrase in description, phrase
 
 
 @pytest.mark.parametrize("name", PROMPT_NAMES)

@@ -1,7 +1,7 @@
 """Schema 1.3 templates through a real MCP client (spec §14.16 item 10).
 
 An agent writes index sets, parameters, variable families and templates
-because the server instructions and tool descriptions tell it to; this file
+because the modeling guide and the prompts tell it to; this file
 holds that the tools accept such a document end to end: the template TSP
 solves to its optimum with the generated variable names as solution keys, an
 expansion error comes back as a structured ``PARAMETER_VALUE_MISSING`` whose

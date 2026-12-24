@@ -1,7 +1,7 @@
 """Cardinality constraints (schema 1.2) through a real MCP client.
 
-An agent writes ``cardinality_constraints`` because the server instructions,
-the tool descriptions and the prompts tell it to; this file holds that the
+An agent writes ``cardinality_constraints`` because the modeling guide, the
+published schema and the prompts tell it to; this file holds that the
 tools then accept such a document end to end: a version ``"1.2"`` problem
 mixing a linear and cardinality constraints solves, each cardinality
 constraint comes back in ``constraint_evaluations`` under its own id after
