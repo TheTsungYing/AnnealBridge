@@ -266,10 +266,11 @@ hard rule holds in a returned solution; the soft ones are read from
 `constraint_evaluations`, where a wish written as several constraints is kept
 only if all of them are satisfied. The agent never changes a returned solution
 by hand: a roster with two shifts swapped to grant one more wish is one the
-server has not checked. To meet the wish it changes the document — a weight, a
-rule, more reads — and solves again, so that what the user gets has been
-re-validated. Which method ran and whether the result is
-proven the best take one plain sentence, without backend identifiers, field
+server has not checked. To meet the wish it raises the wish's weight or
+`num_reads` and solves again, so that what the user gets has been
+re-validated. It never turns a wish into a hard rule or drops a variable to get
+there: either one changes the problem the user described. Which method ran and
+whether the result is proven the best take one plain sentence, without backend identifiers, field
 names or reason codes unless the user asks. All of it is in the user's
 language.
 
@@ -436,14 +437,14 @@ measurement of what any particular host puts in the model's context.
 
 | | 0.5.0 | 0.6.0 | 0.7.0 | Unreleased |
 | --- | ---: | ---: | ---: | ---: |
-| `tools/list` | 159,666 | 62,794 | 62,914 | 64,221 |
-| Instructions | 8,315 | 9,692 | 11,833 | 3,741 |
-| **Total** | **167,981** | **72,486** | **74,747** | **67,962** |
+| `tools/list` | 159,666 | 62,794 | 62,914 | 64,406 |
+| Instructions | 8,315 | 9,692 | 11,833 | 3,744 |
+| **Total** | **167,981** | **72,486** | **74,747** | **68,150** |
 
 In 0.5.0 the full problem schema, about 36,200 characters, appeared once in
 each of the three tools that take a `problem`. The instructions grew in 0.7.0
 mainly by the rules for answering a user who does not know optimization and
-for order and timing; since then the longer guidance, 11,344 characters, is the
+for order and timing; since then the longer guidance, 11,456 characters, is the
 `annealbridge://guide` resource, which costs nothing until an agent reads it.
 The tools measure:
 
@@ -451,8 +452,8 @@ The tools measure:
 | --- | ---: | ---: |
 | `get_optimization_capabilities` | 6,176 | 6,197 |
 | `validate_optimization_problem` | 4,796 | 4,796 |
-| `recommend_backend` | 5,811 | 5,811 |
-| `solve_optimization` | 46,131 | 47,417 |
+| `recommend_backend` | 5,811 | 5,993 |
+| `solve_optimization` | 46,131 | 47,420 |
 
 In `solve_optimization` the input schema takes about 26,200 characters and the
 output schema about 17,100.

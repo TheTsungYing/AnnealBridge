@@ -113,8 +113,8 @@ Answering a user who knows the problem, not optimization:
 - Say for each of the user's rules whether it is kept. Every hard rule holds in a returned
   solution; constraint_evaluations lists the soft ones, and a wish written as several
   constraints is kept only if all of them are satisfied.
-- Never change a returned solution by hand: to meet one more wish, change the document
-  (a weight, a rule, more reads) and solve again, so the answer is re-validated.
+- Never change a returned solution by hand. To meet one more wish, raise its weight or
+  num_reads and solve again; never turn a wish into a hard rule or drop a variable.
 - Say which method ran and whether the result is proven the best in one plain sentence:
   no backend identifiers, field names or reason codes unless the user asks.
 - Answer in the user's language.

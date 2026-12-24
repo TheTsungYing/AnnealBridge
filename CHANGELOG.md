@@ -36,7 +36,7 @@ the order `recommend_backend` gives.
   the view it holds (`"compact"` or `"full"`). A client that compares the
   result or its schema field by field has to allow for it.
 - **The MCP server instructions are a different, much shorter text.** They go
-  from 11,833 to 3,741 characters, and the longer guidance is now the resource
+  from 11,833 to 3,744 characters, and the longer guidance is now the resource
   `annealbridge://guide`. A client or test that looks for a phrase in the
   instructions, such as "When to call each tool", finds it in the guide.
 - **One more MCP resource.** Resources go from ten to eleven, and the new one
@@ -85,7 +85,9 @@ the order `recommend_backend` gives.
   which for the same roster goes from over 120,000 characters to between
   17,000 and 27,000. Every candidate is still validated against every constraint.
 - The rules for answering a user tell the agent never to change a returned
-  solution by hand but to change the document and solve again, to name the
+  solution by hand: to meet one more wish it raises the wish's weight or
+  `num_reads` and solves again, and it never turns a wish into a hard rule or
+  drops a variable. They also tell it to name the
   assumptions it made, and to read only the soft rules from
   `constraint_evaluations`, since every hard rule holds in a returned solution.
 - **The MCP server instructions fit into what hosts pass on.** Claude Code

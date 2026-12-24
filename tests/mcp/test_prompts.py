@@ -80,8 +80,8 @@ ANSWER_RULE_PHRASES = (
     "constraint_evaluations lists the soft ones",
     "a wish written as several constraints is kept only if all of them are satisfied",
     "Never change a returned solution by hand",
-    "to meet one more wish, change the document (a weight, a rule, more reads) and "
-    "solve again, so the answer is re-validated",
+    "To meet one more wish, raise its weight or num_reads and solve again",
+    "never turn a wish into a hard rule or drop a variable",
     "name in the user's words the rule that infeasibility shows was broken "
     "most often - a lead, not a proven cause",
     "offer concrete ways out",
